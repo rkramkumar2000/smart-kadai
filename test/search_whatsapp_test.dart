@@ -71,4 +71,21 @@ void main() {
     await t.pumpAndSettle();
     expect(find.byKey(const ValueKey('last-bill-whatsapp')), findsNothing);
   });
+
+  testWidgets('"Other product" search on the which-one card', (t) async {
+    t.view.physicalSize = const Size(1440, 900);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(SmartKadaiApp(state: state));
+    await t.pumpAndSettle();
+    state.handleTyped('oru soap');
+    await t.pumpAndSettle();
+    await t.tap(find.textContaining('Other product'));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField).last, 'sug');
+    await t.pumpAndSettle();
+    await t.tap(find.textContaining('Sugar').last);
+    await t.pumpAndSettle();
+    expect(state.bill.lines.single.product.nameEn, 'Sugar');
+  });
 }
