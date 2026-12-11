@@ -125,7 +125,7 @@ ON CONFLICT(id) DO UPDATE SET name = excluded.name, phone = excluded.phone,
   List<LedgerEntry> ledger(String customerId) {
     final out = <LedgerEntry>[
       for (final r in _db.select(
-        "SELECT bill_no, created_at, total FROM sales WHERE customer_id = ? AND payment_mode = 'CREDIT'",
+        "SELECT bill_no, created_at, total FROM sales WHERE customer_id = ? AND payment_mode = 'CREDIT' AND status != 'CANCELLED'",
         [customerId],
       ))
         LedgerEntry(

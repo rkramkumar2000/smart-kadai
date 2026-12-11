@@ -52,6 +52,19 @@ desktop app comes first; Android follows from the same Flutter code.
   amount, and the bill sent to the customer on WhatsApp.
 - **Expenses**: rent, electricity, salary and more, so Reports show real
   profit.
+- **Past bills** (F9 on the billing screen): print a bill again, send it
+  on WhatsApp, or (owner) cancel it. Cancelling puts the stock back, takes
+  a credit bill off the customer's account, and leaves it out of Reports.
+- **Held bills are saved**, so they come back after the app is closed.
+- **Stock warning** on the bill when it needs more than the shop has, and
+  **Count stock** on the Stock screen to type opening stock or a stock
+  count for every product on one page.
+- **Today's summary on WhatsApp** from Reports: bills, sales by cash, UPI
+  and credit, credit received, expenses and (owner) profit.
+- **Forgot PIN?** The owner gets an 8-digit PIN reset key when the app is
+  set up (and can make a new one in Settings > Logins). With it, "Forgot
+  PIN?" on the login screen sets a new owner PIN. Staff PINs are changed
+  by the owner in Settings.
 - Voice: say "ok" between items: "ok hamam 1 packet ok salt 1 kg".
 - Offline local SQLite database on the PC.
 
@@ -73,14 +86,17 @@ Retsol and others.
    window. Turn on "Print every bill when it is saved" for automatic
    printing.
 
-The bill keeps to the printer's printable width (72 mm on an 80 mm roll,
-48 mm on a 58 mm roll) so amounts are not cut off. Bills print in English
-letters; Tamil names are not printed yet.
+**Direct printing** (Settings > Bill printing > Direct printing) sends the
+bill in the printer's own ESC/POS language instead of through the Windows
+page driver: it prints at once with no print window, cuts the paper after
+each bill, and prints Tamil names (the bill is drawn as a picture with the
+PC's or phone's Tamil font). On the PC it uses the Bill printer chosen above.
+On an Android phone, pair the printer in the phone's Bluetooth settings,
+then choose it under Direct printing.
 
-A Bluetooth printer works on the PC once it is paired and installed as a
-Windows printer. Printing straight from an Android phone to a Bluetooth
-thermal printer is not supported yet: phone bills print on the PC's bill
-printer (Settings > Phones > print phone bills).
+With direct printing off, the bill keeps to the printer's printable width (72 mm on an 80 mm roll,
+48 mm on a 58 mm roll) so amounts are not cut off. In this mode bills
+print in English letters only.
 
 ## Voice through Chrome (free)
 

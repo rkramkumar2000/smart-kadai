@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
@@ -32,6 +33,7 @@ class AppState extends ChangeNotifier {
       customers = CustomerRepository(repo),
       expenses = ExpenseRepository(repo) {
     _reload();
+    _loadHeld();
     _sub = this.speech.results.listen(_onSpeech);
     _changeSub = this.speech.changes.listen((_) => notifyListeners());
     final l = link;
@@ -138,6 +140,15 @@ LEFT JOIN devices d ON d.id = s.device_id WHERE s.id = ?''',
       cashier: [s['cashier'], s['phone']].whereType<String>().join(' · '),
       saleId: saleId,
     );
+  }
+
+  /// Cancels a saved bill (owner only, on the shop PC or a phone that bills
+  /// on its own). Stock goes back and credit comes off the customer.
+  bool cancelSale(String saleId) {
+    if (isLinkedPhone || !(user?.isOwner ?? false)) return false;
+    final ok = repo.cancelSale(saleId, userId: user?.id);
+    if (ok) refresh();
+    return ok;
   }
 
   /// On a linked phone: sends the bill just saved and waits a few seconds
@@ -315,6 +326,34 @@ LEFT JOIN devices d ON d.id = s.device_id WHERE s.id = ?''',
     });
     _reload();
     notifyListeners();
+  }
+
+  /// Saves a stock count: [counted] is the actual stock of each product
+  /// id. Only differences are recorded, all together. Returns how many
+  /// products changed.
+  int countStock(Map<String, double> counted, String reason) {
+    var changed = 0;
+    final byId = {for (final p in repo.loadProducts()) p.id: p};
+    repo.transaction(() {
+      for (final e in counted.entries) {
+        final p = byId[e.key];
+        if (p == null || e.value < 0) continue;
+        final delta = roundQty(e.value - p.stockQty);
+        if (delta == 0) continue;
+        repo.moveStock(
+          p.id,
+          delta,
+          'CORRECTION',
+          null,
+          note: reason,
+          userId: user?.id,
+        );
+        changed++;
+      }
+    });
+    _reload();
+    notifyListeners();
+    return changed;
   }
 
   void adjustStock(Product p, double delta, String reason) {
@@ -673,6 +712,18 @@ LEFT JOIN devices d ON d.id = s.device_id WHERE s.id = ?''',
     notifyListeners();
   }
 
+  /// Stock left when the bill needs more of [product] than the shop has,
+  /// otherwise null. Shown on the bill line as a warning; the sale is
+  /// still allowed, because the stock count may be behind.
+  double? stockShort(Product product) {
+    final p = products.where((x) => x.id == product.id).firstOrNull;
+    if (p == null) return null;
+    final need = bill.lines
+        .where((l) => l.product.id == p.id)
+        .fold<double>(0, (t, l) => t + l.stockDelta);
+    return roundQty(need) > roundQty(p.stockQty) ? p.stockQty : null;
+  }
+
   void removeLine(int index) {
     bill.lines.removeAt(index);
     notifyListeners();
@@ -685,6 +736,7 @@ LEFT JOIN devices d ON d.id = s.device_id WHERE s.id = ?''',
     bill = Bill();
     pending.clear();
     heard = '';
+    _saveHeld();
     notifyListeners();
   }
 
@@ -693,7 +745,31 @@ LEFT JOIN devices d ON d.id = s.device_id WHERE s.id = ?''',
     held.remove(b);
     if (bill.lines.isNotEmpty) held.add(bill);
     bill = b;
+    _saveHeld();
     notifyListeners();
+  }
+
+  /// Held bills are kept in the database, so a power cut or closing the
+  /// app does not lose them.
+  void _saveHeld() {
+    repo.setSetting(
+      'held_bills',
+      jsonEncode([for (final b in held) billToJson(b)]),
+    );
+  }
+
+  void _loadHeld() {
+    final raw = repo.setting('held_bills');
+    if (raw.isEmpty) return;
+    try {
+      final byId = {for (final p in products) p.id: p};
+      for (final j in jsonDecode(raw) as List) {
+        final b = billFromJson(j as Map<String, dynamic>, byId);
+        if (b.lines.isNotEmpty) held.add(b);
+      }
+    } on Object {
+      // A damaged copy is dropped rather than stopping the app.
+    }
   }
 
   void setCustomer(Customer? c) {

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../app_state.dart';
 import '../auth/auth.dart';
 import 'phones_section.dart';
+import 'pin_reset.dart';
 import 'theme.dart';
 
 /// First run: create the owner's login. After that: pick your name and type
@@ -84,7 +85,7 @@ class _LoginScreenState extends State<LoginScreen> {
         return;
       }
       final u = auth.createUser(_name.text, Role.owner, _pin);
-      widget.state.login(u);
+      _firstLogin(u);
       return;
     }
     final u = _selected;
@@ -114,6 +115,26 @@ class _LoginScreenState extends State<LoginScreen> {
         _pin = '';
       });
     }
+  }
+
+  /// The new owner writes down the PIN reset key before going in.
+  Future<void> _firstLogin(AppUser u) async {
+    await showResetKey(context, auth.newResetKey());
+    widget.state.login(u);
+  }
+
+  Future<void> _forgot() async {
+    final u = await forgotPin(context, widget.state, _selected);
+    if (u == null || !mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          t('New PIN saved. Welcome back.', 'புதிய PIN சேமிக்கப்பட்டது.'),
+          style: const TextStyle(fontSize: 15),
+        ),
+      ),
+    );
+    widget.state.login(u);
   }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent e) {
@@ -300,6 +321,13 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                         ],
                       ),
+                      if (!_setup && !widget.state.isLinkedPhone) ...[
+                        const SizedBox(height: 8),
+                        TextButton(
+                          onPressed: _forgot,
+                          child: Text(t('Forgot PIN?', 'PIN மறந்துவிட்டதா?')),
+                        ),
+                      ],
                       if (widget.state.isLinkedPhone) ...[
                         const SizedBox(height: 16),
                         ListenableBuilder(

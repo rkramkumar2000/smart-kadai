@@ -246,8 +246,8 @@ class SyncStore {
     return [
       for (final r in _db.select(
         '''
-SELECT d.*, (SELECT COUNT(*) FROM sales s WHERE s.device_id = d.id AND s.created_at >= ?) AS bills,
-  (SELECT COALESCE(SUM(total),0) FROM sales s WHERE s.device_id = d.id AND s.created_at >= ?) AS total
+SELECT d.*, (SELECT COUNT(*) FROM sales s WHERE s.status != 'CANCELLED' AND s.device_id = d.id AND s.created_at >= ?) AS bills,
+  (SELECT COALESCE(SUM(total),0) FROM sales s WHERE s.status != 'CANCELLED' AND s.device_id = d.id AND s.created_at >= ?) AS total
 FROM devices d WHERE d.active = 1 ORDER BY d.paired_at''',
         [start, start],
       ))

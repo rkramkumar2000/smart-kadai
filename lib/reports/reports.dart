@@ -111,7 +111,7 @@ class ReportRepository {
   SalesReport build(DateTime from, DateTime to) {
     final f = from.toIso8601String(), t = to.toIso8601String();
     final head = _db.select(
-      'SELECT COUNT(*) AS n, COALESCE(SUM(total),0) AS s FROM sales WHERE created_at >= ? AND created_at < ?',
+      "SELECT COUNT(*) AS n, COALESCE(SUM(total),0) AS s FROM sales WHERE status != 'CANCELLED' AND created_at >= ? AND created_at < ?",
       [f, t],
     ).first;
     final cost = _db
@@ -121,13 +121,13 @@ SELECT COALESCE(SUM(i.cost_total),0) AS c,
   COALESCE(SUM(CASE WHEN i.entered_by = 'voice' THEN 1 ELSE 0 END),0) AS v,
   COUNT(i.id) AS lines
 FROM sale_items i JOIN sales s ON s.id = i.sale_id
-WHERE s.created_at >= ? AND s.created_at < ?''',
+WHERE s.status != 'CANCELLED' AND s.created_at >= ? AND s.created_at < ?''',
           [f, t],
         )
         .first;
     final modes = {
       for (final r in _db.select(
-        'SELECT payment_mode, SUM(total) AS s FROM sales WHERE created_at >= ? AND created_at < ? GROUP BY payment_mode',
+        "SELECT payment_mode, SUM(total) AS s FROM sales WHERE status != 'CANCELLED' AND created_at >= ? AND created_at < ? GROUP BY payment_mode",
         [f, t],
       ))
         r['payment_mode'] as String: (r['s'] as num).toDouble(),
@@ -137,7 +137,7 @@ WHERE s.created_at >= ? AND s.created_at < ?''',
       days[DateTime(d.year, d.month, d.day)] = 0;
     }
     for (final r in _db.select(
-      'SELECT substr(created_at,1,10) AS d, SUM(total) AS s FROM sales WHERE created_at >= ? AND created_at < ? GROUP BY d',
+      "SELECT substr(created_at,1,10) AS d, SUM(total) AS s FROM sales WHERE status != 'CANCELLED' AND created_at >= ? AND created_at < ? GROUP BY d",
       [f, t],
     )) {
       final d = DateTime.parse(r['d'] as String);
@@ -148,7 +148,7 @@ WHERE s.created_at >= ? AND s.created_at < ?''',
           '''
 SELECT p.name_en, p.name_ta, p.stock_unit, SUM(i.line_total) AS amt, SUM(i.stock_delta) AS qty
 FROM sale_items i JOIN sales s ON s.id = i.sale_id JOIN products p ON p.id = i.product_id
-WHERE s.created_at >= ? AND s.created_at < ?
+WHERE s.status != 'CANCELLED' AND s.created_at >= ? AND s.created_at < ?
 GROUP BY i.product_id ORDER BY amt DESC LIMIT 10''',
           [f, t],
         )
@@ -175,7 +175,7 @@ GROUP BY i.product_id ORDER BY amt DESC LIMIT 10''',
       [f, t],
     ).first['t'];
     final disc = _db.select(
-      'SELECT COALESCE(SUM(discount),0) AS d FROM sales WHERE created_at >= ? AND created_at < ?',
+      "SELECT COALESCE(SUM(discount),0) AS d FROM sales WHERE status != 'CANCELLED' AND created_at >= ? AND created_at < ?",
       [f, t],
     ).first['d'];
     final owed = _db
@@ -202,6 +202,62 @@ GROUP BY i.product_id ORDER BY amt DESC LIMIT 10''',
     );
   }
 
+  /// The day's figures as a short WhatsApp message, in English and Tamil.
+  /// Profit is left out unless [withProfit].
+  String daySummaryText(
+    String shopName,
+    DateTime day, {
+    bool withProfit = false,
+  }) {
+    final from = DateTime(day.year, day.month, day.day);
+    final to = from.add(const Duration(days: 1));
+    final r = build(from, to);
+    final f = from.toIso8601String(), t = to.toIso8601String();
+    final received =
+        (_db.select(
+                  'SELECT COALESCE(SUM(amount),0) AS a FROM customer_payments WHERE created_at >= ? AND created_at < ?',
+                  [f, t],
+                ).first['a']
+                as num)
+            .toDouble();
+    final cancelled =
+        _db.select(
+              "SELECT COUNT(*) AS n FROM sales WHERE status = 'CANCELLED' AND created_at >= ? AND created_at < ?",
+              [f, t],
+            ).first['n']
+            as int;
+    String rs(double v) => v == v.roundToDouble()
+        ? '₹${v.toStringAsFixed(0)}'
+        : '₹${v.toStringAsFixed(2)}';
+    final d =
+        '${from.day.toString().padLeft(2, '0')}-${from.month.toString().padLeft(2, '0')}-${from.year}';
+    final out = StringBuffer()
+      ..writeln('*$shopName* · $d')
+      ..writeln('Bills · பில்கள்: ${r.bills}')
+      ..writeln('*Sales · விற்பனை: ${rs(r.sales)}*')
+      ..writeln('  Cash · ரொக்கம்: ${rs(r.byMode['CASH'] ?? 0)}')
+      ..writeln('  UPI: ${rs(r.byMode['UPI'] ?? 0)}')
+      ..writeln('  Credit given · கடன்: ${rs(r.byMode['CREDIT'] ?? 0)}');
+    if (received > 0) {
+      out.writeln('Credit received · கடன் வரவு: ${rs(received)}');
+    }
+    if (r.discounts > 0) {
+      out.writeln('Discounts · தள்ளுபடி: ${rs(r.discounts)}');
+    }
+    if (r.expenses > 0) out.writeln('Expenses · செலவு: ${rs(r.expenses)}');
+    if (r.purchases > 0) {
+      out.writeln('Purchases · கொள்முதல்: ${rs(r.purchases)}');
+    }
+    if (withProfit) out.writeln('Profit · லாபம்: ${rs(r.netProfit)}');
+    if (cancelled > 0) out.writeln('Cancelled bills · ரத்து: $cancelled');
+    if (r.topItems.isNotEmpty) {
+      out.writeln(
+        'Top · அதிகம் விற்றது: ${r.topItems.take(3).map((i) => i.nameEn).join(', ')}',
+      );
+    }
+    return out.toString().trimRight();
+  }
+
   /// Sales by who billed and on which counter, biggest first.
   List<StaffSales> byStaff(DateTime from, DateTime to) => [
     for (final r in _db.select(
@@ -210,7 +266,7 @@ SELECT COALESCE(u.name, '-') AS name, COALESCE(d.name, 'This PC') AS dev,
   COUNT(*) AS n, COALESCE(SUM(s.total),0) AS t
 FROM sales s LEFT JOIN users u ON u.id = s.user_id
 LEFT JOIN devices d ON d.id = s.device_id
-WHERE s.created_at >= ? AND s.created_at < ?
+WHERE s.status != 'CANCELLED' AND s.created_at >= ? AND s.created_at < ?
 GROUP BY s.user_id, s.device_id ORDER BY t DESC''',
       [from.toIso8601String(), to.toIso8601String()],
     ))
@@ -232,7 +288,7 @@ SELECT s.bill_no, s.created_at, s.payment_mode, p.code, p.name_en, p.name_ta,
 FROM sale_items i JOIN sales s ON s.id = i.sale_id
 JOIN products p ON p.id = i.product_id
 LEFT JOIN product_variants v ON v.id = i.variant_id
-WHERE s.created_at >= ? AND s.created_at < ?
+WHERE s.status != 'CANCELLED' AND s.created_at >= ? AND s.created_at < ?
 ORDER BY s.bill_no''',
       [from.toIso8601String(), to.toIso8601String()],
     );

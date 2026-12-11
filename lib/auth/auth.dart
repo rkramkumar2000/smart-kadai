@@ -130,6 +130,77 @@ class AuthRepository {
     return null;
   }
 
+  // ------------------------------------------------------- PIN reset key
+
+  /// True when an owner PIN reset key has been made.
+  bool get hasResetKey => _db
+      .select("SELECT 1 FROM settings WHERE key = 'pin_reset_hash'")
+      .isNotEmpty;
+
+  /// Makes a new 8-digit key that resets a forgotten owner PIN, and returns
+  /// it to show once. Only a salted hash is kept; an older key stops
+  /// working.
+  String newResetKey() {
+    final rnd = Random.secure();
+    final key = List.generate(8, (_) => rnd.nextInt(10)).join();
+    final salt = _salt();
+    for (final (k, v) in [
+      ('pin_reset_hash', _hash(key, salt)),
+      ('pin_reset_salt', salt),
+    ]) {
+      _db.execute(
+        'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+        [k, v],
+      );
+    }
+    return key;
+  }
+
+  /// Sets a new PIN for owner [userId] when [key] is the reset key.
+  /// Returns the owner, or null when the key is wrong. Throws
+  /// [PinLockedException] after [maxTries] wrong keys.
+  AppUser? resetOwnerPin(String userId, String key, String newPin) {
+    if (!isValidPin(newPin)) throw ArgumentError('PIN must be 4 digits');
+    const lockId = 'pin-reset';
+    final until = _lockedUntil[lockId];
+    if (until != null && now().isBefore(until)) {
+      throw PinLockedException(until.difference(now()).inSeconds + 1);
+    }
+    final row = _db
+        .select(
+          "SELECT (SELECT value FROM settings WHERE key = 'pin_reset_hash') AS h, "
+          "(SELECT value FROM settings WHERE key = 'pin_reset_salt') AS s",
+        )
+        .first;
+    final hash = row['h'] as String?, salt = row['s'] as String?;
+    final clean = key.replaceAll(RegExp(r'\D'), '');
+    final ok =
+        hash != null &&
+        salt != null &&
+        _constantTimeEquals(_hash(clean, salt), hash);
+    if (!ok) {
+      final n = (_failures[lockId] ?? 0) + 1;
+      _failures[lockId] = n;
+      if (n >= maxTries) {
+        _failures.remove(lockId);
+        _lockedUntil[lockId] = now().add(const Duration(seconds: lockSeconds));
+        throw PinLockedException(lockSeconds);
+      }
+      return null;
+    }
+    final rows = _db.select(
+      "SELECT * FROM users WHERE id = ? AND role = 'OWNER' AND active = 1",
+      [userId],
+    );
+    if (rows.isEmpty) return null;
+    _failures.remove(lockId);
+    changePin(userId, newPin);
+    // A forgotten PIN may also have locked the login.
+    _failures.remove(userId);
+    _lockedUntil.remove(userId);
+    return _user(rows.first);
+  }
+
   void changePin(String userId, String newPin) {
     if (!isValidPin(newPin)) throw ArgumentError('PIN must be 4 digits');
     final salt = _salt();

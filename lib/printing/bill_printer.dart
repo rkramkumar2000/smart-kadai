@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'package:material_ui/material_ui.dart'
+    show ScaffoldMessengerState, SnackBar, Text, TextStyle;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
@@ -7,6 +9,7 @@ import 'package:printing/printing.dart';
 import '../app_state.dart';
 import '../billing/bill.dart';
 import '../core/units.dart';
+import 'escpos.dart';
 
 /// Paper sizes for the bill: thermal rolls or a normal A5 sheet.
 enum BillPaper {
@@ -276,6 +279,10 @@ Future<Uint8List> buildBillPdf(
 /// straight away with no window; otherwise the Windows print dialog opens
 /// (pick the thermal printer, or "Microsoft Print to PDF" to save it).
 Future<bool> printBill(AppState s, SavedBill b) async {
+  if (s.repo.setting('print_direct') == '1') {
+    await printBillEscpos(s, b);
+    return true;
+  }
   final name = s.repo.setting('bill_printer');
   if (name.isNotEmpty) {
     try {
@@ -293,7 +300,10 @@ Future<bool> printBill(AppState s, SavedBill b) async {
 /// Prints straight to the chosen bill printer, or the PC's default
 /// printer, with no dialog. For bills sent by staff phones.
 Future<bool> printBillDirect(AppState s, SavedBill b) async {
-  if (s.repo.setting('bill_printer').isNotEmpty) return printBill(s, b);
+  if (s.repo.setting('print_direct') == '1' ||
+      s.repo.setting('bill_printer').isNotEmpty) {
+    return printBill(s, b);
+  }
   try {
     final printers = await Printing.listPrinters();
     final def = printers.where((p) => p.isDefault).firstOrNull;
@@ -322,7 +332,7 @@ Future<bool> _print(AppState s, SavedBill b, Printer? printer) {
       : paper.format;
   Future<Uint8List> layout(PdfPageFormat f) => buildBillPdf(
     b,
-    _shop(s),
+    shopHeader(s),
     paper,
     balanceDue: due,
     printer: roll ? f : null,
@@ -346,7 +356,8 @@ Future<bool> _print(AppState s, SavedBill b, Printer? printer) {
   );
 }
 
-ShopHeader _shop(AppState s) => ShopHeader(
+/// The shop details from Settings, for the top of the bill.
+ShopHeader shopHeader(AppState s) => ShopHeader(
   name: s.shopName,
   address: s.repo.setting('shop_address'),
   phone: s.repo.setting('shop_phone'),
@@ -383,4 +394,26 @@ String billText(SavedBill b, String shopName) {
     ..writeln('*Total · மொத்தம்: ${money(b.bill.total)}* (${b.mode.label})')
     ..write('நன்றி · Thank you');
   return out.toString();
+}
+
+/// Prints the bill and shows any printer problem at the bottom of the
+/// screen instead of failing silently.
+Future<void> printBillShowingErrors(
+  ScaffoldMessengerState messenger,
+  AppState s,
+  SavedBill b,
+) async {
+  try {
+    await printBill(s, b);
+  } on Object catch (e) {
+    messenger.showSnackBar(
+      SnackBar(
+        duration: const Duration(seconds: 8),
+        content: Text(
+          'Bill not printed: $e',
+          style: const TextStyle(fontSize: 15),
+        ),
+      ),
+    );
+  }
 }

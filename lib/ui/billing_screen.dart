@@ -12,6 +12,7 @@ import '../voice/product_matcher.dart';
 import 'barcode_scan.dart';
 import 'customers_screen.dart';
 import 'hold_mic.dart';
+import 'past_bills.dart';
 import 'save_file.dart' show isPhone;
 import 'theme.dart';
 import 'upi_qr.dart';
@@ -122,8 +123,10 @@ class _BillingScreenState extends State<BillingScreen> {
     }
     final saved = s.lastBill!;
     final waits = saved.tag != null;
-    if (s.repo.setting('auto_print') == '1') printBill(s, saved);
     final messenger = ScaffoldMessenger.of(context);
+    if (s.repo.setting('auto_print') == '1') {
+      unawaited(printBillShowingErrors(messenger, s, saved));
+    }
     messenger.showSnackBar(
       SnackBar(
         duration: const Duration(seconds: 8),
@@ -148,7 +151,7 @@ class _BillingScreenState extends State<BillingScreen> {
             TextButton(
               onPressed: () {
                 messenger.hideCurrentSnackBar();
-                printBill(s, saved);
+                printBillShowingErrors(messenger, s, saved);
               },
               child: Text(t('Print bill', 'அச்சிடு')),
             ),
@@ -230,6 +233,11 @@ class _BillingScreenState extends State<BillingScreen> {
     return double.tryParse(x) ?? 0;
   }
 
+  Future<void> _pastBills() async {
+    await showPastBills(context, s);
+    _refocus();
+  }
+
   Future<void> _customer() async {
     final c = await pickCustomer(context, s);
     if (c != null) s.setCustomer(c);
@@ -291,6 +299,14 @@ class _BillingScreenState extends State<BillingScreen> {
           style: const TextStyle(fontSize: 15),
         ),
         onPressed: b.lines.isEmpty ? null : s.holdBill,
+      ),
+      ActionChip(
+        avatar: const Icon(Icons.receipt_long_outlined),
+        label: Text(
+          '${t('Past bills', 'பழைய பில்')}${_key('F9')}',
+          style: const TextStyle(fontSize: 15),
+        ),
+        onPressed: _pastBills,
       ),
       for (final (i, h) in s.held.indexed)
         ActionChip(
@@ -359,6 +375,7 @@ class _BillingScreenState extends State<BillingScreen> {
         const SingleActivator(LogicalKeyboardKey.f4): _customer,
         const SingleActivator(LogicalKeyboardKey.f6): _discount,
         const SingleActivator(LogicalKeyboardKey.f8): s.holdBill,
+        const SingleActivator(LogicalKeyboardKey.f9): _pastBills,
       },
       child: ListenableBuilder(
         listenable: s,
@@ -667,9 +684,15 @@ class _BillingScreenState extends State<BillingScreen> {
             children: [
               Expanded(
                 flex: 4,
-                child: TwoLang(
-                  l.product.nameEn,
-                  '${l.product.nameTa} · ${_how(l.enteredBy)}',
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TwoLang(
+                      l.product.nameEn,
+                      '${l.product.nameTa} · ${_how(l.enteredBy)}',
+                    ),
+                    _stockWarning(l),
+                  ],
                 ),
               ),
               Expanded(flex: 2, child: _variantPicker(i, l)),
@@ -715,6 +738,24 @@ class _BillingScreenState extends State<BillingScreen> {
           ),
         );
       },
+    );
+  }
+
+  /// "Only 3 KG in stock" when the bill needs more than the shop has.
+  Widget _stockWarning(BillLine l) {
+    final left = s.stockShort(l.product);
+    if (left == null) return const SizedBox.shrink();
+    final have = l.product.stockUnit.format(left < 0 ? 0 : left);
+    return Padding(
+      padding: const EdgeInsets.only(top: 2),
+      child: Text(
+        t('Only $have in stock', 'ஸ்டாக் $have தான் உள்ளது'),
+        style: const TextStyle(
+          color: KadaiColors.danger,
+          fontSize: 13,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
     );
   }
 
@@ -826,7 +867,15 @@ class _BillingScreenState extends State<BillingScreen> {
       children: [
         Row(
           children: [
-            Expanded(child: TwoLang(l.product.nameEn, l.product.nameTa)),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  TwoLang(l.product.nameEn, l.product.nameTa),
+                  _stockWarning(l),
+                ],
+              ),
+            ),
             _priceButton(i, l, phone: true),
             const SizedBox(width: 6),
             Text(

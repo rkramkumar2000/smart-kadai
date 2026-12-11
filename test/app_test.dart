@@ -142,6 +142,11 @@ void main() {
       }
       await t.pumpAndSettle();
     }
+    // The PIN reset key is shown once, to write down.
+    expect(find.text('Write down your PIN reset key'), findsOneWidget);
+    expect(state.auth.hasResetKey, isTrue);
+    await t.tap(find.text('I have written it down'));
+    await t.pumpAndSettle();
     expect(state.user?.isOwner, isTrue);
     expect(state.auth.verify(state.user!.id, '4321'), isNotNull);
 
