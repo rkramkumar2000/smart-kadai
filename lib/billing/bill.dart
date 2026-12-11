@@ -156,3 +156,58 @@ class Bill {
     }
   }
 }
+
+/// A bill in progress as JSON, for held bills kept across restarts.
+Map<String, Object?> billToJson(Bill b) => {
+  'wholesale': b.wholesale,
+  'discount': b.discount,
+  'customerId': b.customerId,
+  'customerName': b.customerName,
+  'customerPhone': b.customerPhone,
+  'lines': [
+    for (final l in b.lines)
+      {
+        'product': l.product.id,
+        'variant': l.variant?.id,
+        'count': l.count,
+        'by': l.enteredBy.name,
+        'spoken': l.spokenText,
+        'price': l.price,
+      },
+  ],
+};
+
+/// Reads [billToJson] back. Lines whose product is gone are left out.
+Bill billFromJson(Map<String, dynamic> j, Map<String, Product> products) {
+  final b = Bill()
+    ..wholesale = j['wholesale'] == true
+    ..discount = (j['discount'] as num? ?? 0).toDouble()
+    ..customerId = j['customerId'] as String?
+    ..customerName = j['customerName'] as String? ?? ''
+    ..customerPhone = j['customerPhone'] as String? ?? '';
+  for (final l in (j['lines'] as List? ?? const [])) {
+    final m = l as Map<String, dynamic>;
+    final p = products[m['product']];
+    if (p == null) continue;
+    final vid = m['variant'] as String?;
+    final v = vid == null
+        ? null
+        : p.variants.where((v) => v.id == vid).firstOrNull;
+    if (vid != null && v == null) continue;
+    b.lines.add(
+      BillLine(
+        product: p,
+        variant: v,
+        count: (m['count'] as num).toDouble(),
+        enteredBy: EntryMethod.values.firstWhere(
+          (e) => e.name == m['by'],
+          orElse: () => EntryMethod.tap,
+        ),
+        spokenText: m['spoken'] as String?,
+        wholesale: b.wholesale,
+        price: (m['price'] as num?)?.toDouble(),
+      ),
+    );
+  }
+  return b;
+}

@@ -58,7 +58,9 @@ Future<void> main() async {
   s.phoneBillArrived = (id) {
     if (s.repo.setting('print_phone_bills') != '1') return;
     final b = s.savedBill(id);
-    if (b != null) printBillDirect(s, b);
+    if (b != null) {
+      printBillDirect(s, b).catchError((Object _) => false);
+    }
   };
   if (!s.isLinkedPhone && s.phonesOn) {
     // The shop PC: phones on the Wi-Fi can send bills again.

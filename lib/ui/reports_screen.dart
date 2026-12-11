@@ -6,6 +6,7 @@ import '../customers/customers.dart';
 import '../reports/reports.dart';
 import 'save_file.dart';
 import 'theme.dart';
+import 'whatsapp.dart';
 
 /// Sales, profit, payment split, best sellers and purchases for a period,
 /// with export to Excel.
@@ -267,6 +268,18 @@ class _ReportsScreenState extends State<ReportsScreen> {
                   style: const TextStyle(color: KadaiColors.quiet),
                 ),
                 actions: [
+                  FilledButton.icon(
+                    onPressed: () => sendOnWhatsApp(
+                      context,
+                      s.reports.daySummaryText(
+                        s.shopName,
+                        DateTime.now(),
+                        withProfit: s.user?.canSeeProfit ?? false,
+                      ),
+                    ),
+                    icon: const Icon(Icons.send),
+                    label: const Text("Today's summary on WhatsApp"),
+                  ),
                   OutlinedButton.icon(
                     onPressed: () => _export(false),
                     icon: const Icon(Icons.download),

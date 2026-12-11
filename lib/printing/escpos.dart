@@ -1,0 +1,339 @@
+import 'dart:ffi' hide Size;
+import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:ffi/ffi.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+
+import '../app_state.dart';
+import '../billing/bill.dart';
+import '../core/units.dart';
+import 'bill_printer.dart';
+
+/// Direct printing for thermal printers (TVS, Epson, Retsol and most
+/// others) in their own ESC/POS language: no print window, the paper is
+/// cut after each bill, and Tamil names print because the bill is drawn
+/// as a picture with the PC's or phone's own fonts.
+
+/// Printable dots across the roll at 203 dpi: 576 for 80 mm, 384 for 58 mm.
+int rollDots(BillPaper paper) => paper == BillPaper.roll58 ? 384 : 576;
+
+String _money(double v) =>
+    '₹${v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(2)}';
+
+/// Draws the bill [dots] wide, black on white, with Tamil and English names.
+Future<ui.Image> drawBill(
+  SavedBill b,
+  ShopHeader shop,
+  int dots, {
+  double? balanceDue,
+  List<String>? fonts,
+}) async {
+  // Text size: 1 on an 80 mm roll; a little larger than in proportion on
+  // a 58 mm roll, so it stays easy to read.
+  final k = dots >= 576 ? dots / 576 : (dots / 576) * 1.2;
+  final pad = 4 * k;
+  final width = dots - 2 * pad;
+  final recorder = ui.PictureRecorder();
+  final canvas = Canvas(recorder);
+  canvas.drawRect(
+    Rect.fromLTWH(0, 0, dots.toDouble(), 20000),
+    Paint()..color = const Color(0xFFFFFFFF),
+  );
+  var y = 6 * k;
+
+  TextPainter text(
+    String s,
+    double size, {
+    bool bold = false,
+    TextAlign align = TextAlign.left,
+    double? max,
+  }) {
+    final tp = TextPainter(
+      text: TextSpan(
+        text: s,
+        style: TextStyle(
+          color: const Color(0xFF000000),
+          fontSize: size * k,
+          height: 1.15,
+          fontWeight: bold ? FontWeight.w700 : FontWeight.w400,
+          // Normally the PC's or phone's own fonts, which include Tamil.
+          fontFamily: fonts?.first,
+          fontFamilyFallback: fonts,
+        ),
+      ),
+      textAlign: align,
+      textDirection: TextDirection.ltr,
+    )..layout(minWidth: max ?? width, maxWidth: max ?? width);
+    return tp;
+  }
+
+  void line(
+    String s,
+    double size, {
+    bool bold = false,
+    TextAlign align = TextAlign.left,
+  }) {
+    final tp = text(s, size, bold: bold, align: align);
+    tp.paint(canvas, Offset(pad, y));
+    y += tp.height;
+  }
+
+  /// Left text and right text on one row; the left side wraps.
+  void row(String left, String right, double size, {bool bold = false}) {
+    final r = text(right, size, bold: bold, max: null)..layout();
+    final rw = r.width;
+    final l = text(left, size, bold: bold, max: width - rw - 10 * k);
+    l.paint(canvas, Offset(pad, y));
+    r.paint(canvas, Offset(pad + width - rw, y + l.height - r.height));
+    y += l.height;
+  }
+
+  void rule() {
+    y += 5 * k;
+    canvas.drawRect(
+      Rect.fromLTWH(pad, y, width, 2 * k < 1 ? 1 : 2 * k),
+      Paint()..color = const Color(0xFF000000),
+    );
+    y += 8 * k;
+  }
+
+  line(shop.name, 34, bold: true, align: TextAlign.center);
+  if (shop.address.isNotEmpty) line(shop.address, 22, align: TextAlign.center);
+  if (shop.phone.isNotEmpty) {
+    line('Ph: ${shop.phone}', 22, align: TextAlign.center);
+  }
+  if (shop.gstin.isNotEmpty) {
+    line('GSTIN: ${shop.gstin}', 22, align: TextAlign.center);
+  }
+  rule();
+  final d = b.at;
+  final when =
+      '${d.day.toString().padLeft(2, '0')}-${d.month.toString().padLeft(2, '0')}-${d.year} '
+      '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+  row('Bill ${b.label}', when, 24, bold: true);
+  if (b.cashier.isNotEmpty) line('By ${b.cashier}', 20);
+  if (b.bill.customerName.isNotEmpty) {
+    line('Customer: ${b.bill.customerName}', 24);
+  }
+  rule();
+  for (final l in b.bill.lines) {
+    final ta = l.product.nameTa.isEmpty ? '' : ' ${l.product.nameTa}';
+    line('${l.product.nameEn}$ta ${l.unitLabel}', 24);
+    final qty = l.variant == null
+        ? l.product.stockUnit.format(l.count)
+        : formatQty(l.count);
+    row('   $qty x ${_money(l.unitPrice)}', _money(l.total), 24);
+    y += 3 * k;
+  }
+  rule();
+  if (b.bill.discount > 0) {
+    row('Subtotal', _money(b.bill.subtotal), 24);
+    row('Discount', '- ${_money(b.bill.discount)}', 24);
+  }
+  row('TOTAL', _money(b.bill.total), 34, bold: true);
+  line('${b.bill.lines.length} items · ${b.mode.label}', 20);
+  if (balanceDue != null && balanceDue > 0) {
+    line('Total due now: ${_money(balanceDue)}', 24, bold: true);
+  }
+  if (shop.upiId.isNotEmpty && b.mode == PaymentMode.credit) {
+    y += 8 * k;
+    final side = 200 * k;
+    canvas.save();
+    canvas.translate((dots - side) / 2, y);
+    QrPainter(
+      data:
+          'upi://pay?pa=${Uri.encodeComponent(shop.upiId)}'
+          '&pn=${Uri.encodeComponent(shop.name)}&cu=INR',
+      version: QrVersions.auto,
+      gapless: true,
+    ).paint(canvas, Size(side, side));
+    canvas.restore();
+    y += side + 4 * k;
+    line('Pay by UPI: ${shop.upiId}', 20, align: TextAlign.center);
+  }
+  y += 10 * k;
+  line(shop.footer, 22, align: TextAlign.center);
+  y += 10 * k;
+  final picture = recorder.endRecording();
+  return picture.toImage(dots, y.ceil());
+}
+
+/// ESC/POS bytes for a picture: reset, the picture in bands, feed and cut.
+/// [rgba] is the picture's raw RGBA bytes, [width] x [height] pixels.
+Uint8List escposFromPixels(
+  Uint8List rgba,
+  int width,
+  int height, {
+  bool cut = true,
+}) {
+  final out = BytesBuilder();
+  out.add([0x1B, 0x40]); // reset
+  final bytesPerRow = (width + 7) ~/ 8;
+  const band = 128; // rows per command: small enough for every printer
+  for (var top = 0; top < height; top += band) {
+    final rows = (height - top) < band ? height - top : band;
+    out.add([
+      0x1D, 0x76, 0x30, 0x00, // GS v 0, normal size
+      bytesPerRow & 0xFF, bytesPerRow >> 8,
+      rows & 0xFF, rows >> 8,
+    ]);
+    final data = Uint8List(bytesPerRow * rows);
+    for (var y = 0; y < rows; y++) {
+      for (var x = 0; x < width; x++) {
+        final i = ((top + y) * width + x) * 4;
+        final lum = 0.299 * rgba[i] + 0.587 * rgba[i + 1] + 0.114 * rgba[i + 2];
+        final a = rgba[i + 3];
+        if (a > 127 && lum < 140) {
+          data[y * bytesPerRow + (x >> 3)] |= 0x80 >> (x & 7);
+        }
+      }
+    }
+    out.add(data);
+  }
+  out.add([0x1B, 0x64, 0x04]); // feed 4 lines
+  // Cut (a partial cut on most printers).
+  if (cut) out.add([0x1D, 0x56, 0x42, 0x00]);
+  return out.toBytes();
+}
+
+/// The whole bill as ESC/POS bytes.
+Future<Uint8List> billEscpos(
+  SavedBill b,
+  ShopHeader shop,
+  BillPaper paper, {
+  double? balanceDue,
+}) async {
+  final img = await drawBill(b, shop, rollDots(paper), balanceDue: balanceDue);
+  final data = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
+  return escposFromPixels(data!.buffer.asUint8List(), img.width, img.height);
+}
+
+class PrinterException implements Exception {
+  PrinterException(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
+/// Bluetooth thermal printers paired with this phone (Android).
+const _bt = MethodChannel('smart_kadai/bt_printer');
+
+Future<List<({String name, String address})>> pairedBluetoothPrinters() async {
+  try {
+    final list = await _bt.invokeListMethod<Map<Object?, Object?>>('paired');
+    return [
+      for (final m in list ?? const <Map<Object?, Object?>>[])
+        (name: '${m['name']}', address: '${m['address']}'),
+    ];
+  } on PlatformException catch (e) {
+    throw PrinterException(e.message ?? 'Bluetooth is not available.');
+  }
+}
+
+/// Sends [bytes] to the printer: a Windows printer name on the PC, or a
+/// Bluetooth address on a phone.
+Future<void> sendToPrinter(String target, Uint8List bytes) async {
+  if (Platform.isWindows) {
+    _windowsRaw(target, bytes);
+    return;
+  }
+  try {
+    await _bt.invokeMethod<bool>('print', {'address': target, 'bytes': bytes});
+  } on PlatformException catch (e) {
+    throw PrinterException(e.message ?? 'Could not print.');
+  } on MissingPluginException {
+    throw PrinterException('Direct printing is not available here.');
+  }
+}
+
+/// Prints a saved bill in ESC/POS on the printer chosen in Settings.
+Future<void> printBillEscpos(AppState s, SavedBill b) async {
+  final target = s.repo.setting(
+    Platform.isWindows ? 'bill_printer' : 'bt_printer',
+  );
+  if (target.isEmpty) {
+    throw PrinterException('Choose the bill printer in Settings first.');
+  }
+  final paper = BillPaper.fromCode(s.repo.setting('bill_paper', '80mm'));
+  final cid = b.bill.customerId;
+  final bytes = await billEscpos(
+    b,
+    shopHeader(s),
+    paper == BillPaper.a5 ? BillPaper.roll80 : paper,
+    balanceDue: cid == null ? null : s.customers.byId(cid)?.balance,
+  );
+  await sendToPrinter(target, bytes);
+}
+
+// ------------------------------------------------- Windows raw print spool
+
+final class _DocInfo1 extends Struct {
+  external Pointer<Utf16> docName;
+  external Pointer<Utf16> outputFile;
+  external Pointer<Utf16> datatype;
+}
+
+typedef _OpenC = Int32 Function(Pointer<Utf16>, Pointer<IntPtr>, Pointer<Void>);
+typedef _OpenD = int Function(Pointer<Utf16>, Pointer<IntPtr>, Pointer<Void>);
+typedef _StartDocC = Uint32 Function(IntPtr, Uint32, Pointer<_DocInfo1>);
+typedef _StartDocD = int Function(int, int, Pointer<_DocInfo1>);
+typedef _HandleC = Int32 Function(IntPtr);
+typedef _HandleD = int Function(int);
+typedef _WriteC = Int32 Function(
+  IntPtr,
+  Pointer<Uint8>,
+  Uint32,
+  Pointer<Uint32>,
+);
+typedef _WriteD = int Function(int, Pointer<Uint8>, int, Pointer<Uint32>);
+
+/// Sends bytes to a Windows printer as they are ("RAW"), skipping the
+/// driver's page drawing. Works with the printer's own driver or the
+/// "Generic / Text Only" driver.
+void _windowsRaw(String printer, Uint8List bytes) {
+  final lib = DynamicLibrary.open('winspool.drv');
+  final open = lib.lookupFunction<_OpenC, _OpenD>('OpenPrinterW');
+  final startDoc = lib.lookupFunction<_StartDocC, _StartDocD>(
+    'StartDocPrinterW',
+  );
+  final startPage = lib.lookupFunction<_HandleC, _HandleD>('StartPagePrinter');
+  final write = lib.lookupFunction<_WriteC, _WriteD>('WritePrinter');
+  final endPage = lib.lookupFunction<_HandleC, _HandleD>('EndPagePrinter');
+  final endDoc = lib.lookupFunction<_HandleC, _HandleD>('EndDocPrinter');
+  final close = lib.lookupFunction<_HandleC, _HandleD>('ClosePrinter');
+
+  using((arena) {
+    final name = printer.toNativeUtf16(allocator: arena);
+    final handle = arena<IntPtr>();
+    if (open(name, handle, nullptr) == 0) {
+      throw PrinterException('Printer "$printer" was not found.');
+    }
+    final h = handle.value;
+    try {
+      final doc = arena<_DocInfo1>();
+      doc.ref
+        ..docName = 'Smart Kadai bill'.toNativeUtf16(allocator: arena)
+        ..outputFile = nullptr
+        ..datatype = 'RAW'.toNativeUtf16(allocator: arena);
+      if (startDoc(h, 1, doc) == 0) {
+        throw PrinterException('The printer did not accept the bill.');
+      }
+      startPage(h);
+      final buf = arena<Uint8>(bytes.length);
+      buf.asTypedList(bytes.length).setAll(0, bytes);
+      final written = arena<Uint32>();
+      final ok = write(h, buf, bytes.length, written);
+      endPage(h);
+      endDoc(h);
+      if (ok == 0 || written.value != bytes.length) {
+        throw PrinterException('The bill did not reach the printer.');
+      }
+    } finally {
+      close(h);
+    }
+  });
+}

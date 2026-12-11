@@ -323,11 +323,75 @@ VALUES (?,?,?,?,?,?,?,?,?,?,?)''');
     return billNo;
   }
 
+  /// Recent bills, newest first, cancelled ones included.
+  List<SaleSummary> recentSales({int limit = 100}) => _db
+      .select(
+        '''
+SELECT s.id, s.bill_no, s.created_at, s.total, s.payment_mode, s.status,
+  c.name AS cname,
+  (SELECT COUNT(*) FROM sale_items i WHERE i.sale_id = s.id) AS n
+FROM sales s LEFT JOIN customers c ON c.id = s.customer_id
+ORDER BY s.bill_no DESC LIMIT ?''',
+        [limit],
+      )
+      .map(
+        (r) => SaleSummary(
+          id: r['id'] as String,
+          billNo: r['bill_no'] as int,
+          at: DateTime.parse(r['created_at'] as String),
+          total: (r['total'] as num).toDouble(),
+          mode: r['payment_mode'] as String,
+          cancelled: r['status'] == 'CANCELLED',
+          customer: r['cname'] as String? ?? '',
+          items: r['n'] as int,
+        ),
+      )
+      .toList();
+
+  /// Cancels a saved bill: stock goes back, a credit bill comes off the
+  /// customer's account, and Reports leave it out. The bill stays in the
+  /// list marked cancelled. Returns false if it was already cancelled.
+  bool cancelSale(String saleId, {String? userId}) {
+    var done = false;
+    transaction(() {
+      final r = _db.select(
+        'SELECT status, payment_mode, customer_id, total FROM sales WHERE id = ?',
+        [saleId],
+      );
+      if (r.isEmpty || r.first['status'] == 'CANCELLED') return;
+      final s = r.first;
+      _db.execute("UPDATE sales SET status = 'CANCELLED' WHERE id = ?", [
+        saleId,
+      ]);
+      for (final i in _db.select(
+        'SELECT product_id, stock_delta FROM sale_items WHERE sale_id = ?',
+        [saleId],
+      )) {
+        moveStock(
+          i['product_id'] as String,
+          (i['stock_delta'] as num).toDouble(),
+          'CANCEL',
+          saleId,
+          note: 'Bill cancelled',
+          userId: userId,
+        );
+      }
+      if (s['payment_mode'] == 'CREDIT' && s['customer_id'] != null) {
+        _db.execute(
+          'UPDATE customers SET balance = ROUND(balance - ?, 2), updated_at = ? WHERE id = ?',
+          [s['total'], DateTime.now().toIso8601String(), s['customer_id']],
+        );
+      }
+      done = true;
+    });
+    return done;
+  }
+
   ({int bills, double total}) todaySummary() {
     final start = DateTime.now();
     final day = DateTime(start.year, start.month, start.day).toIso8601String();
     final r = _db.select(
-      'SELECT COUNT(*) AS n, COALESCE(SUM(total),0) AS t FROM sales WHERE created_at >= ?',
+      "SELECT COUNT(*) AS n, COALESCE(SUM(total),0) AS t FROM sales WHERE status != 'CANCELLED' AND created_at >= ?",
       [day],
     ).first;
     return (bills: r['n'] as int, total: (r['t'] as num).toDouble());
@@ -388,4 +452,26 @@ class StockMovement {
   final String type;
   final String note;
   final DateTime at;
+}
+
+/// One saved bill in the Past bills list.
+class SaleSummary {
+  SaleSummary({
+    required this.id,
+    required this.billNo,
+    required this.at,
+    required this.total,
+    required this.mode,
+    required this.cancelled,
+    required this.customer,
+    required this.items,
+  });
+  final String id;
+  final int billNo;
+  final DateTime at;
+  final double total;
+  final String mode;
+  final bool cancelled;
+  final String customer;
+  final int items;
 }

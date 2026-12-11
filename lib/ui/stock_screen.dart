@@ -114,6 +114,28 @@ class _StockScreenState extends State<StockScreen> {
     if (delta != 0) s.adjustStock(p, delta, reason);
   }
 
+  /// Opening stock, or a monthly count: type what is on the shelf for
+  /// each product. Products left empty are not changed.
+  Future<void> _countAll() async {
+    final changed = await Navigator.of(context).push<int>(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => CountStockPage(state: s),
+      ),
+    );
+    if (!mounted || changed == null) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          changed == 0
+              ? 'No stock changed'
+              : 'Stock saved for $changed products',
+          style: const TextStyle(fontSize: 15),
+        ),
+      ),
+    );
+  }
+
   Future<void> _history(Product p) async {
     final rows = s.repo.stockHistory(p.id);
     await showDialog<void>(
@@ -162,6 +184,7 @@ class _StockScreenState extends State<StockScreen> {
     'SALE' => 'Sale',
     'PURCHASE' => 'Purchase',
     'CORRECTION' => 'Correction',
+    'CANCEL' => 'Bill cancelled',
     _ => t,
   };
 
@@ -241,6 +264,12 @@ class _StockScreenState extends State<StockScreen> {
                     selected: _lowOnly,
                     onSelected: (v) => setState(() => _lowOnly = v),
                   ),
+                  if (s.user?.canCorrectStock ?? false)
+                    OutlinedButton.icon(
+                      onPressed: _countAll,
+                      icon: const Icon(Icons.fact_check_outlined),
+                      label: const Text('Count stock · எண்ணு'),
+                    ),
                   FilledButton.icon(
                     onPressed: low.isEmpty ? null : () => _share(low),
                     icon: const Icon(Icons.send),
@@ -423,4 +452,147 @@ class _StockScreenState extends State<StockScreen> {
       ),
     ),
   );
+}
+
+/// One page to type the stock of every product: for the first day
+/// (opening stock) or a stock count. Products left empty are not changed.
+class CountStockPage extends StatefulWidget {
+  const CountStockPage({super.key, required this.state});
+
+  final AppState state;
+
+  @override
+  State<CountStockPage> createState() => _CountStockPageState();
+}
+
+class _CountStockPageState extends State<CountStockPage> {
+  late final List<Product> _products = widget.state.activeProducts;
+  late final Map<String, TextEditingController> _boxes = {
+    for (final p in _products) p.id: TextEditingController(),
+  };
+  String _reason = 'Opening stock';
+  String _query = '';
+
+  @override
+  void dispose() {
+    for (final c in _boxes.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  void _save() {
+    final counted = <String, double>{};
+    for (final e in _boxes.entries) {
+      final v = double.tryParse(e.value.text.trim());
+      if (v != null && v >= 0) counted[e.key] = v;
+    }
+    Navigator.of(context).pop(widget.state.countStock(counted, _reason));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final q = _query.trim().toLowerCase();
+    final rows = _products
+        .where(
+          (p) =>
+              q.isEmpty ||
+              p.nameEn.toLowerCase().contains(q) ||
+              p.nameTanglish.toLowerCase().contains(q) ||
+              p.nameTa.contains(_query.trim()),
+        )
+        .toList();
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Count stock · இருப்பு எண்ணு'),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: FilledButton.icon(
+              onPressed: _save,
+              icon: const Icon(Icons.check),
+              label: const Text('Save · சேமி'),
+            ),
+          ),
+        ],
+      ),
+      body: Padding(
+        padding: screenPadding(context),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text(
+              'Type what is on the shelf now. Leave a box empty to keep '
+              'that product as it is.',
+              style: TextStyle(fontSize: 16, color: KadaiColors.quiet),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final r in const ['Opening stock', 'Counted again'])
+                  ChoiceChip(
+                    label: Text(r),
+                    selected: _reason == r,
+                    onSelected: (_) => setState(() => _reason = r),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              style: const TextStyle(fontSize: 17),
+              decoration: const InputDecoration(
+                prefixIcon: Icon(Icons.search),
+                hintText: 'Search product',
+              ),
+              onChanged: (v) => setState(() => _query = v),
+            ),
+            const SizedBox(height: 10),
+            Expanded(
+              child: Card(
+                clipBehavior: Clip.antiAlias,
+                child: ListView.separated(
+                  itemCount: rows.length,
+                  separatorBuilder: (_, _) =>
+                      const Divider(height: 1, color: Color(0xFFE8EBE4)),
+                  itemBuilder: (context, i) {
+                    final p = rows[i];
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 6,
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(child: TwoLang(p.nameEn, p.nameTa)),
+                          SizedBox(
+                            width: 150,
+                            child: TextField(
+                              key: ValueKey('count-${p.id}'),
+                              controller: _boxes[p.id],
+                              textAlign: TextAlign.right,
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                    decimal: true,
+                                  ),
+                              style: const TextStyle(fontSize: 18),
+                              decoration: InputDecoration(
+                                hintText: formatQty(p.stockQty),
+                                suffixText: p.stockUnit.code,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

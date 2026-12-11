@@ -5,7 +5,9 @@ import '../app_state.dart';
 import '../auth/auth.dart';
 import '../billing/bill.dart';
 import '../printing/bill_printer.dart';
+import '../printing/escpos.dart';
 import 'phones_section.dart';
+import 'pin_reset.dart';
 import 'save_file.dart';
 import 'theme.dart';
 
@@ -63,6 +65,40 @@ class _SettingsScreenState extends State<SettingsScreen> {
     onError: (Object _) => <Printer>[],
   );
 
+  /// Phone: pick a paired Bluetooth thermal printer.
+  Future<void> _pickBluetooth() async {
+    List<({String name, String address})> list;
+    try {
+      list = await pairedBluetoothPrinters();
+    } on PrinterException catch (e) {
+      _snack(e.message);
+      return;
+    }
+    if (!mounted) return;
+    if (list.isEmpty) {
+      _snack('No paired Bluetooth devices. Pair the printer first.');
+      return;
+    }
+    final pick = await showDialog<({String name, String address})>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Bluetooth printer'),
+        children: [
+          for (final d in list)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, d),
+              child: Text('${d.name}  ·  ${d.address}'),
+            ),
+        ],
+      ),
+    );
+    if (pick == null) return;
+    setState(() {
+      s.repo.setSetting('bt_printer', pick.address);
+      s.repo.setSetting('bt_printer_name', pick.name);
+    });
+  }
+
   Future<void> _testPrint() async {
     final b = Bill();
     if (s.activeProducts.isEmpty) {
@@ -78,7 +114,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         enteredBy: EntryMethod.tap,
       ),
     );
-    await printBill(
+    await printBillShowingErrors(
+      ScaffoldMessenger.of(context),
       s,
       SavedBill(
         number: 0,
@@ -245,6 +282,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget build(BuildContext context) {
     final paper = BillPaper.fromCode(s.repo.setting('bill_paper', '80mm'));
     final autoPrint = s.repo.setting('auto_print') == '1';
+    final direct = s.repo.setting('print_direct') == '1';
     final users = s.auth.users();
     return SingleChildScrollView(
       padding: const EdgeInsets.all(20),
@@ -444,6 +482,36 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
+                    title: const Text('Direct printing (thermal printer)'),
+                    subtitle: const Text(
+                      'Faster, no print window, cuts the paper after each '
+                      'bill and prints Tamil names. For TVS, Epson and other '
+                      'receipt printers. Turn off for a normal printer.',
+                    ),
+                    value: direct,
+                    onChanged: (v) => setState(
+                      () => s.repo.setSetting('print_direct', v ? '1' : '0'),
+                    ),
+                  ),
+                  if (direct && isPhone)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.bluetooth),
+                      title: Text(
+                        s.repo.setting('bt_printer_name').isEmpty
+                            ? 'No Bluetooth printer chosen'
+                            : s.repo.setting('bt_printer_name'),
+                      ),
+                      subtitle: const Text(
+                        'Pair the printer in the phone\'s Bluetooth settings first.',
+                      ),
+                      trailing: OutlinedButton(
+                        onPressed: _pickBluetooth,
+                        child: const Text('Choose'),
+                      ),
+                    ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
                     title: const Text('Print every bill when it is saved'),
                     subtitle: const Text(
                       'Otherwise press "Print bill" after saving.',
@@ -495,6 +563,36 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       onPressed: () => _userDialog(),
                       icon: const Icon(Icons.person_add_alt),
                       label: const Text('Add a login'),
+                    ),
+                  ),
+                  const Divider(height: 28),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(
+                      Icons.key_outlined,
+                      color: s.auth.hasResetKey
+                          ? KadaiColors.green
+                          : KadaiColors.danger,
+                    ),
+                    title: const Text(
+                      'PIN reset key',
+                      style: TextStyle(fontSize: 16),
+                    ),
+                    subtitle: Text(
+                      s.auth.hasResetKey
+                          ? 'Made. If the owner forgets the PIN, press "Forgot PIN?" '
+                                'on the login screen and type this key.'
+                          : 'Not made yet. Make one now, or a forgotten owner PIN '
+                                'cannot be reset.',
+                    ),
+                    trailing: OutlinedButton(
+                      onPressed: () async {
+                        await showResetKey(context, s.auth.newResetKey());
+                        if (mounted) setState(() {});
+                      },
+                      child: Text(
+                        s.auth.hasResetKey ? 'Make a new key' : 'Make a key',
+                      ),
                     ),
                   ),
                 ]),
