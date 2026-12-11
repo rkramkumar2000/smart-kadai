@@ -36,7 +36,7 @@ desktop app comes first; Android follows from the same Flutter code.
   the cost price including GST.
 - **Reading bill photos**: uses Claude (Anthropic API, key in Settings). The
   owner checks every line before saving.
-- **Reports**: today, last 7 days, this month. Sales, profit, purchases,
+- **Reports**: today, last 7 days, this month, last month. Sales, profit, purchases,
   supplier dues, sales by day, payment split, best sellers. Sales and purchase
   lines export to Excel (CSV with Tamil names).
 - **Bill printing**: 58 mm or 80 mm thermal roll, or A5, through the Windows
@@ -65,6 +65,18 @@ desktop app comes first; Android follows from the same Flutter code.
   set up (and can make a new one in Settings > Logins). With it, "Forgot
   PIN?" on the login screen sets a new owner PIN. Staff PINs are changed
   by the owner in Settings.
+- **GST** (Settings > GST): Off, Regular or Composition. Prices stay
+  GST-inclusive.
+  - Regular: set the shop GSTIN in Settings and each product's GST % (0, 5,
+    18 or 40) and HSN in the product form or the Excel sheet (columns
+    "GST %" and "HSN"). Bills print as simple bills. When a customer asks,
+    press **GST bill** (F7) on the billing screen to print a tax invoice
+    with their name and GSTIN, HSN, GST % and CGST/SGST. GST from every
+    sale is counted in Reports (by rate, with GST paid on purchases) and
+    exported with **GST to Excel** for filing.
+  - Composition: bills print as "Bill of supply" with the composition
+    note, and Reports show the turnover for the quarter.
+  - Off: bills and reports stay as before.
 - Voice: say "ok" between items: "ok hamam 1 packet ok salt 1 kg".
 - Offline local SQLite database on the PC.
 

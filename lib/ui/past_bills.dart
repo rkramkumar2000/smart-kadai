@@ -98,9 +98,9 @@ class _PastBillsState extends State<_PastBills> {
             ),
           if (!sale.cancelled) ...[
             TextButton(
-              onPressed: () => sendOnWhatsApp(
+              onPressed: () => sendBillOnWhatsApp(
                 context,
-                billText(saved, s.shopName),
+                billText(saved, s.shopName, gstMode: s.repo.gstMode),
                 phone: saved.bill.customerPhone,
               ),
               child: Text(t('WhatsApp', 'வாட்ஸ்அப்')),

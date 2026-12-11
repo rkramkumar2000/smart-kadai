@@ -24,6 +24,8 @@ const importColumns = [
   'Stock',
   'Minimum stock',
   'Wholesale price',
+  'GST %',
+  'HSN',
 ];
 
 /// A sheet the owner can fill in Excel, with example rows.
@@ -32,7 +34,7 @@ String importTemplateCsv() {
     importColumns,
     [
       'Groundnut', 'கடலை', 'Kadalai', 'Pulses', '', 'KG', '1', 'KG', //
-      '140', '120', '', '25', '5', '132',
+      '140', '120', '', '25', '5', '132', '0', '1202',
     ],
     [
       'Groundnut', '', '', '', '', '', '500', 'GRAM', '72', '61', '', '', '', //
@@ -44,12 +46,12 @@ String importTemplateCsv() {
     ],
     [
       'Dove Soap', 'டவ் சோப்', 'Dove', 'Soap', 'Dove', 'PIECE', '1', //
-      'PIECE', '55', '47', '8901030000000', '24', '6', '50',
+      'PIECE', '55', '47', '8901030000000', '24', '6', '50', '5', '3401',
     ],
     [
       'Aachi Chilli Powder', 'ஆச்சி மிளகாய் தூள்', 'Milagai thool', //
       'Masala', 'Aachi', 'PACKET', '1', 'PACKET', '45', '38', '', '20', '5', //
-      '42',
+      '42', '5', '0904',
     ],
   ];
   return rows.map((r) => r.map(_csvCell).join(',')).join('\r\n');
@@ -336,6 +338,13 @@ ImportResult buildImport(
         purchasePrice: roundQty(variants.first.purchasePrice / f),
         wholesalePrice: roundQty(variants.first.wholesalePrice / f),
         minStock: _num(minText) ?? old?.minStock ?? 0,
+        gstRate:
+            _num(firstNonEmpty('GST %').replaceAll('%', '')) ??
+            old?.gstRate ??
+            0,
+        hsn: firstNonEmpty('HSN').isNotEmpty
+            ? firstNonEmpty('HSN')
+            : (old?.hsn ?? ''),
         stockQty: _num(stockText) ?? old?.stockQty ?? 0,
         createdAt: old?.createdAt ?? now,
         updatedAt: now,

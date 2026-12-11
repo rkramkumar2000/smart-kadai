@@ -118,6 +118,8 @@ class Product {
     this.minStock = 0,
     this.stockQty = 0,
     this.status = ProductStatus.active,
+    this.gstRate = 0,
+    this.hsn = '',
     required this.createdAt,
     required this.updatedAt,
     this.variants = const [],
@@ -157,6 +159,12 @@ class Product {
   final Unit stockUnit;
   final double stockQty;
   final ProductStatus status;
+
+  /// GST rate in percent (0, 5, 18 or 40). Selling prices include it.
+  final double gstRate;
+
+  /// HSN code printed on tax invoices.
+  final String hsn;
   final DateTime createdAt;
   final DateTime updatedAt;
   final List<ProductVariant> variants;
@@ -188,6 +196,8 @@ class Product {
     Unit? stockUnit,
     double? stockQty,
     ProductStatus? status,
+    double? gstRate,
+    String? hsn,
     DateTime? updatedAt,
     List<ProductVariant>? variants,
   }) => Product(
@@ -207,6 +217,8 @@ class Product {
     stockUnit: stockUnit ?? this.stockUnit,
     stockQty: stockQty ?? this.stockQty,
     status: status ?? this.status,
+    gstRate: gstRate ?? this.gstRate,
+    hsn: hsn ?? this.hsn,
     createdAt: createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
     variants: variants ?? this.variants,

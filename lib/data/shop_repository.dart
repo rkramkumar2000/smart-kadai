@@ -2,6 +2,7 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:uuid/uuid.dart';
 
 import '../billing/bill.dart';
+import '../billing/gst.dart';
 import '../catalogue/product.dart';
 import '../core/units.dart';
 import 'database.dart';
@@ -86,6 +87,8 @@ class ShopRepository {
             stockUnit: Unit.fromCode(r['stock_unit'] as String),
             stockQty: (r['stock_qty'] as num).toDouble(),
             status: ProductStatus.fromCode(r['status'] as String),
+            gstRate: (r['gst_rate'] as num).toDouble(),
+            hsn: r['hsn'] as String,
             createdAt: DateTime.parse(r['created_at'] as String),
             updatedAt: DateTime.parse(r['updated_at'] as String),
             variants: variants[r['id']] ?? const [],
@@ -112,8 +115,9 @@ class ShopRepository {
         '''
 INSERT INTO products (id, code, name_en, name_ta, name_tanglish, category,
   brand, description, barcode, purchase_price, selling_price, min_stock,
-  stock_unit, stock_qty, status, created_at, updated_at, wholesale_price)
-VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+  stock_unit, stock_qty, status, created_at, updated_at, wholesale_price,
+  gst_rate, hsn)
+VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(id) DO UPDATE SET
   code=excluded.code, name_en=excluded.name_en, name_ta=excluded.name_ta,
   name_tanglish=excluded.name_tanglish, category=excluded.category,
@@ -121,6 +125,7 @@ ON CONFLICT(id) DO UPDATE SET
   barcode=excluded.barcode, purchase_price=excluded.purchase_price,
   selling_price=excluded.selling_price, min_stock=excluded.min_stock,
   wholesale_price=excluded.wholesale_price,
+  gst_rate=excluded.gst_rate, hsn=excluded.hsn,
   stock_unit=excluded.stock_unit, status=excluded.status,
   updated_at=excluded.updated_at
 ''',
@@ -130,6 +135,7 @@ ON CONFLICT(id) DO UPDATE SET
           p.sellingPrice, p.minStock, p.stockUnit.code, p.stockQty,
           p.status.code, p.createdAt.toIso8601String(),
           p.updatedAt.toIso8601String(), p.wholesalePrice,
+          p.gstRate, p.hsn.trim(),
         ],
       );
       final keep = p.variants.map((v) => v.id).toList();
@@ -283,16 +289,23 @@ VALUES (?,?,?,?,?,?,?,?,?)''',
   /// Returns the bill number.
   int saveSale(Bill bill, PaymentMode mode, {String? userId}) {
     late int billNo;
+    final gstMode = this.gstMode;
     transaction(() {
       final last = _db.select('SELECT MAX(bill_no) AS n FROM sales').first['n'];
       billNo = ((last as int?) ?? 0) + 1;
       final saleId = newId();
       final now = DateTime.now().toIso8601String();
       _db.execute(
-        'INSERT INTO sales (id, bill_no, created_at, total, payment_mode, user_id, customer_id, discount, wholesale) VALUES (?,?,?,?,?,?,?,?,?)',
+        'INSERT INTO sales (id, bill_no, created_at, total, payment_mode, user_id, customer_id, discount, wholesale, gst_mode, gst_bill, customer_gstin, customer_name) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
         [
           saleId, billNo, now, bill.total, mode.code, userId, //
           bill.customerId, bill.discount, bill.wholesale ? 1 : 0,
+          gstMode.code,
+          gstMode == GstMode.regular && bill.gstBill ? 1 : 0,
+          gstMode == GstMode.regular
+              ? bill.customerGstin.trim().toUpperCase()
+              : '',
+          bill.customerName.trim(),
         ],
       );
       if (mode == PaymentMode.credit) {
@@ -317,10 +330,53 @@ VALUES (?,?,?,?,?,?,?,?,?,?,?)''');
         moveStock(l.product.id, -l.stockDelta, 'SALE', saleId, userId: userId);
       }
       stmt.close();
+      fillGst(saleId);
       lastSaleId = saleId;
     });
     onLocalChange?.call('sale', lastSaleId!);
     return billNo;
+  }
+
+  /// GST setting: off, regular or composition.
+  GstMode get gstMode => GstMode.fromCode(setting('gst_mode', 'OFF'));
+
+  /// Works out the GST inside each line of a regular-GST bill, after its
+  /// share of the discount, at the product's rate, and saves it with the
+  /// line. Does nothing for other bills. Call inside [transaction].
+  void fillGst(String saleId) {
+    final sale = _db.select('SELECT total, gst_mode FROM sales WHERE id = ?', [
+      saleId,
+    ]);
+    if (sale.isEmpty || sale.first['gst_mode'] != GstMode.regular.code) return;
+    final total = (sale.first['total'] as num).toDouble();
+    final items = _db.select(
+      '''
+SELECT i.id, i.line_total, p.gst_rate FROM sale_items i
+JOIN products p ON p.id = i.product_id WHERE i.sale_id = ? ORDER BY i.rowid''',
+      [saleId],
+    );
+    final sub = items.fold<double>(
+      0,
+      (t, r) => t + (r['line_total'] as num).toDouble(),
+    );
+    var disc = ((sub - total) * 100).roundToDouble() / 100;
+    if (disc < 0) disc = 0;
+    var left = disc;
+    for (final (i, r) in items.indexed) {
+      final amt = (r['line_total'] as num).toDouble();
+      final share = disc == 0
+          ? 0.0
+          : i == items.length - 1
+          ? left
+          : ((disc * amt / sub) * 100).roundToDouble() / 100;
+      left = ((left - share) * 100).roundToDouble() / 100;
+      final rate = (r['gst_rate'] as num).toDouble();
+      final g = gstInside(amt - share, rate);
+      _db.execute(
+        'UPDATE sale_items SET gst_rate = ?, taxable = ?, gst_amount = ? WHERE id = ?',
+        [rate, g.taxable, g.tax, r['id']],
+      );
+    }
   }
 
   /// Recent bills, newest first, cancelled ones included.
@@ -328,7 +384,7 @@ VALUES (?,?,?,?,?,?,?,?,?,?,?)''');
       .select(
         '''
 SELECT s.id, s.bill_no, s.created_at, s.total, s.payment_mode, s.status,
-  c.name AS cname,
+  COALESCE(c.name, s.customer_name) AS cname,
   (SELECT COUNT(*) FROM sale_items i WHERE i.sale_id = s.id) AS n
 FROM sales s LEFT JOIN customers c ON c.id = s.customer_id
 ORDER BY s.bill_no DESC LIMIT ?''',

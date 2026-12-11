@@ -104,8 +104,11 @@ LEFT JOIN devices d ON d.id = s.device_id WHERE s.id = ?''',
       ..wholesale = (s['wholesale'] as int) == 1
       ..discount = (s['discount'] as num).toDouble()
       ..customerId = s['customer_id'] as String?
-      ..customerName = s['cname'] as String? ?? ''
-      ..customerPhone = s['cphone'] as String? ?? '';
+      ..customerName = s['cname'] as String? ?? s['customer_name'] as String
+      ..customerPhone = s['cphone'] as String? ?? ''
+      ..gstBill = (s['gst_bill'] as int) == 1
+      ..customerGstin = s['customer_gstin'] as String;
+    final regular = s['gst_mode'] == 'REGULAR';
     for (final i in repo.db.select(
       'SELECT * FROM sale_items WHERE sale_id = ? ORDER BY rowid',
       [saleId],
@@ -125,6 +128,8 @@ LEFT JOIN devices d ON d.id = s.device_id WHERE s.id = ?''',
           orElse: () => EntryMethod.tap,
         ),
         wholesale: b.wholesale,
+        // The rate the bill was taxed at, even if the product's has changed.
+        gst: regular ? (i['gst_rate'] as num).toDouble() : null,
       );
       final price = (i['unit_price'] as num).toDouble();
       b.lines.add(line.listPrice == price ? line : line.withPrice(price));
@@ -408,6 +413,41 @@ LEFT JOIN devices d ON d.id = s.device_id WHERE s.id = ?''',
     ))
       c.product,
   ];
+
+  /// Products for the search box as the name is typed: names that start
+  /// with the typed letters first, then names that contain them. When no
+  /// name has the letters, names that sound like them (so "sakkarai"
+  /// still finds Sugar).
+  List<Product> searchProducts(String text, {int limit = 8}) {
+    final q = text.trim().toLowerCase();
+    if (q.isEmpty || RegExp(r'^\d+$').hasMatch(q)) return const [];
+    final starts = <Product>[];
+    final contains = <Product>[];
+    for (final p in activeProducts) {
+      final names = [
+        p.nameEn.toLowerCase(),
+        p.nameTanglish.toLowerCase(),
+        p.nameTa,
+        p.code.toLowerCase(),
+      ].where((n) => n.isNotEmpty);
+      if (names.any(
+        (n) =>
+            n.startsWith(q) ||
+            n.split(RegExp(r'\s+')).any((w) => w.startsWith(q)),
+      )) {
+        starts.add(p);
+      } else if (names.any((n) => n.contains(q))) {
+        contains.add(p);
+      }
+    }
+    final out = [...starts, ...contains];
+    if (out.isEmpty && q.length >= 3) {
+      for (final p in findByVoice(q)) {
+        if (!out.contains(p)) out.add(p);
+      }
+    }
+    return out.take(limit).toList();
+  }
 
   void _onSpeech(SpeechResult r) {
     if (!r.isFinal) {
@@ -778,6 +818,17 @@ LEFT JOIN devices d ON d.id = s.device_id WHERE s.id = ?''',
     bill.customerPhone = c?.phone ?? '';
     // A wholesale customer's bill uses wholesale prices.
     if (c != null && c.isWholesale) bill.setWholesale(true);
+    notifyListeners();
+  }
+
+  /// Regular GST: print this bill as a tax invoice, with the customer's
+  /// name and GSTIN. [on] false makes it a plain bill again.
+  void setGstBill(bool on, {String name = '', String gstin = ''}) {
+    bill.gstBill = on;
+    bill.customerGstin = on ? gstin.trim().toUpperCase() : '';
+    if (on && name.trim().isNotEmpty && bill.customerId == null) {
+      bill.customerName = name.trim();
+    }
     notifyListeners();
   }
 

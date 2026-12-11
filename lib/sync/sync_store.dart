@@ -107,7 +107,9 @@ class SyncStore {
         ..['device_bill_no'] = sale['bill_no']
         ..['bill_no'] = billNo
         ..['device_id'] = deviceId
-        ..['pc_bill_no'] = null;
+        ..['pc_bill_no'] = null
+        // GST follows the shop PC's setting.
+        ..['gst_mode'] = repo.gstMode.code;
       _upsert('sales', sale);
       final userId = sale['user_id'] as String?;
       for (final i in items) {
@@ -121,6 +123,7 @@ class SyncStore {
           userId: userId,
         );
       }
+      repo.fillGst(id);
       if (sale['payment_mode'] == 'CREDIT' && sale['customer_id'] != null) {
         _db.execute(
           'UPDATE customers SET balance = ROUND(balance + ?, 2), updated_at = ? WHERE id = ?',

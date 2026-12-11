@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../billing/gst.dart';
 import '../catalogue/product.dart';
 import '../core/units.dart';
 import '../data/shop_repository.dart';
@@ -73,7 +74,9 @@ class _ProductFormState extends State<ProductForm> {
       _price,
       _wholesale,
       _min,
-      _stock;
+      _stock,
+      _hsn;
+  late double _gstRate;
   late Unit _stockUnit;
   late ProductStatus _status;
   late String _code;
@@ -99,6 +102,8 @@ class _ProductFormState extends State<ProductForm> {
     _wholesale = TextEditingController(text: _num(p?.wholesalePrice));
     _min = TextEditingController(text: _num(p?.minStock));
     _stock = TextEditingController(text: _num(p?.stockQty));
+    _hsn = TextEditingController(text: p?.hsn ?? '');
+    _gstRate = p?.gstRate ?? 0;
     _stockUnit = p?.stockUnit ?? Unit.piece;
     _status = p?.status ?? ProductStatus.active;
     for (final v in p?.variants ?? const <ProductVariant>[]) {
@@ -132,7 +137,7 @@ class _ProductFormState extends State<ProductForm> {
   void dispose() {
     for (final c in [
       _en, _ta, _tanglish, _category, _brand, _desc, _barcode, _cost, //
-      _price, _wholesale, _min, _stock,
+      _price, _wholesale, _min, _stock, _hsn,
     ]) {
       c.dispose();
     }
@@ -317,6 +322,8 @@ class _ProductFormState extends State<ProductForm> {
       stockUnit: _stockUnit,
       stockQty: base?.stockQty ?? _parse(_stock.text),
       status: _status,
+      gstRate: _gstRate,
+      hsn: _hsn.text.trim(),
       createdAt: base?.createdAt ?? now,
       updatedAt: now,
       variants: variants,
@@ -433,6 +440,29 @@ class _ProductFormState extends State<ProductForm> {
                               ),
                         const SizedBox.shrink(),
                       ]),
+                      if (widget.repo.gstMode == GstMode.regular)
+                        _row([
+                          DropdownButtonFormField<double>(
+                            isExpanded: true,
+                            initialValue: gstRates.contains(_gstRate)
+                                ? _gstRate
+                                : null,
+                            decoration: const InputDecoration(
+                              labelText: 'GST % (included in the price)',
+                            ),
+                            items: [
+                              for (final r in gstRates)
+                                DropdownMenuItem(
+                                  value: r,
+                                  child: Text('${formatQty(r)}%'),
+                                ),
+                            ],
+                            onChanged: (r) =>
+                                setState(() => _gstRate = r ?? _gstRate),
+                          ),
+                          _field(_hsn, 'HSN code (for GST bills)'),
+                          const SizedBox.shrink(),
+                        ]),
                       Align(
                         alignment: Alignment.centerLeft,
                         child: TextButton.icon(
