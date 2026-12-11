@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app_state.dart';
 import '../billing/bill.dart';
+import '../billing/gst.dart';
 import '../catalogue/product.dart';
 import '../core/units.dart';
 import '../printing/bill_printer.dart';
@@ -160,7 +161,7 @@ class _BillingScreenState extends State<BillingScreen> {
                 messenger.hideCurrentSnackBar();
                 sendOnWhatsApp(
                   context,
-                  billText(saved, s.shopName),
+                  billText(saved, s.shopName, gstMode: s.repo.gstMode),
                   phone: saved.bill.customerPhone,
                 );
               },
@@ -233,6 +234,90 @@ class _BillingScreenState extends State<BillingScreen> {
     return double.tryParse(x) ?? 0;
   }
 
+  /// Regular GST: this customer wants a tax invoice. Their name and
+  /// GSTIN (if they have one) go on it.
+  Future<void> _gstBill() async {
+    if (s.repo.gstMode != GstMode.regular) return;
+    final name = TextEditingController(text: s.bill.customerName);
+    final gstin = TextEditingController(text: s.bill.customerGstin);
+    String? error;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setLocal) => AlertDialog(
+          title: Text(tt('GST bill (tax invoice)', 'ஜிஎஸ்டி பில்')),
+          content: SizedBox(
+            width: 400,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  controller: name,
+                  autofocus: true,
+                  style: const TextStyle(fontSize: 18),
+                  decoration: InputDecoration(
+                    labelText: t(
+                      'Customer or shop name',
+                      'வாடிக்கையாளர் பெயர்',
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: gstin,
+                  textCapitalization: TextCapitalization.characters,
+                  style: const TextStyle(fontSize: 18),
+                  decoration: InputDecoration(
+                    labelText: t(
+                      'Customer GSTIN (if they have one)',
+                      'வாடிக்கையாளர் GSTIN (இருந்தால்)',
+                    ),
+                    errorText: error,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  t(
+                    'The bill prints with CGST and SGST. Prices stay the same.',
+                    'CGST, SGST உடன் பில் வரும். விலை மாறாது.',
+                  ),
+                  style: const TextStyle(color: KadaiColors.quiet),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(t('Cancel', 'ரத்து')),
+            ),
+            FilledButton(
+              onPressed: () {
+                final g = gstin.text.trim();
+                if (g.isNotEmpty && !isValidGstin(g)) {
+                  setLocal(
+                    () => error = t(
+                      'A GSTIN has 15 letters and digits, like 33ABCDE1234F1Z5',
+                      'GSTIN 15 எழுத்து, உதா 33ABCDE1234F1Z5',
+                    ),
+                  );
+                  return;
+                }
+                Navigator.pop(context, true);
+              },
+              child: Text(t('Make GST bill', 'ஜிஎஸ்டி பில்')),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok == true) {
+      s.setGstBill(true, name: name.text, gstin: gstin.text);
+    }
+    _refocus();
+  }
+
   Future<void> _pastBills() async {
     await showPastBills(context, s);
     _refocus();
@@ -292,6 +377,20 @@ class _BillingScreenState extends State<BillingScreen> {
         onPressed: b.lines.isEmpty ? null : _discount,
         onDeleted: b.discount == 0 ? null : () => s.setDiscount(0),
       ),
+      if (s.repo.gstMode == GstMode.regular)
+        InputChip(
+          avatar: const Icon(Icons.receipt_outlined),
+          selected: b.gstBill,
+          label: Text(
+            b.gstBill
+                ? '${t('GST bill', 'ஜிஎஸ்டி பில்')}'
+                      '${b.customerGstin.isEmpty ? '' : ' · ${b.customerGstin}'}'
+                : '${t('GST bill', 'ஜிஎஸ்டி பில்')}${_key('F7')}',
+            style: const TextStyle(fontSize: 15),
+          ),
+          onPressed: _gstBill,
+          onDeleted: b.gstBill ? () => s.setGstBill(false) : null,
+        ),
       ActionChip(
         avatar: const Icon(Icons.pause_circle_outline),
         label: Text(
@@ -375,6 +474,7 @@ class _BillingScreenState extends State<BillingScreen> {
         const SingleActivator(LogicalKeyboardKey.f4): _customer,
         const SingleActivator(LogicalKeyboardKey.f6): _discount,
         const SingleActivator(LogicalKeyboardKey.f8): s.holdBill,
+        const SingleActivator(LogicalKeyboardKey.f7): _gstBill,
         const SingleActivator(LogicalKeyboardKey.f9): _pastBills,
       },
       child: ListenableBuilder(

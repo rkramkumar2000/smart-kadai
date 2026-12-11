@@ -4,6 +4,7 @@ import 'package:printing/printing.dart';
 import '../app_state.dart';
 import '../auth/auth.dart';
 import '../billing/bill.dart';
+import '../billing/gst.dart';
 import '../printing/bill_printer.dart';
 import '../printing/escpos.dart';
 import 'phones_section.dart';
@@ -420,6 +421,47 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       child: const Text('Save shop details'),
                     ),
                   ),
+                ]),
+                _section('GST · ஜிஎஸ்டி', [
+                  SegmentedButton<GstMode>(
+                    showSelectedIcon: false,
+                    segments: [
+                      for (final m in GstMode.values)
+                        ButtonSegment(value: m, label: Text(m.label)),
+                    ],
+                    selected: {s.repo.gstMode},
+                    onSelectionChanged: (v) => setState(() {
+                      s.repo.setSetting('gst_mode', v.first.code);
+                      s.refresh();
+                    }),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(switch (s.repo.gstMode) {
+                    GstMode.off =>
+                      'Not registered for GST. Bills stay as they are.',
+                    GstMode.regular =>
+                      'Selling prices include GST. Set each product\'s GST % '
+                          'and HSN in Products (or the Excel sheet). GST is '
+                          'counted on every bill for Reports. Press "GST bill" '
+                          'on the billing screen to print a tax invoice with '
+                          'CGST and SGST for a customer who asks.',
+                    GstMode.composition =>
+                      'Every bill says "Bill of supply" and that the shop '
+                          'cannot collect tax. Reports show the sales total '
+                          'for the quarterly return.',
+                  }, style: const TextStyle(color: KadaiColors.quiet)),
+                  if (s.repo.gstMode != GstMode.off &&
+                      s.repo.setting('shop_gstin').isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 8),
+                      child: Text(
+                        'Add the shop\'s GSTIN in Shop details above.',
+                        style: TextStyle(
+                          color: KadaiColors.danger,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
                 ]),
                 _section('Bill printing', [
                   Wrap(

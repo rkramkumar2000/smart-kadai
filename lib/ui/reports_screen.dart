@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../app_state.dart';
+import '../billing/gst.dart';
 import '../core/units.dart';
 import '../customers/customers.dart';
 import '../reports/reports.dart';
@@ -262,6 +263,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
               const SizedBox(height: 14),
               _staff(from, to),
               const SizedBox(height: 14),
+              if (s.repo.gstMode != GstMode.off) ...[
+                _gst(r, from, to),
+                const SizedBox(height: 14),
+              ],
               ScreenHeader(
                 title: Text(
                   'Voice entered ${(r.voiceShare * 100).round()}% of bill lines',
@@ -327,6 +332,87 @@ class _ReportsScreenState extends State<ReportsScreen> {
       ),
     ),
   );
+
+  /// GST for the period: collected per rate and paid on purchases
+  /// (regular), or the sales total for the return (composition).
+  Widget _gst(SalesReport r, DateTime from, DateTime to) {
+    if (s.repo.gstMode == GstMode.composition) {
+      return _card(
+        'Composition GST',
+        Text(
+          'Sales for the return in this period: ${rupees(r.sales)}',
+          style: const TextStyle(fontSize: 17),
+        ),
+      );
+    }
+    final rows = s.reports.gstCollected(from, to);
+    final total = rows.fold(0.0, (t, g) => t + g.tax);
+    final paid = s.reports.gstPaid(from, to);
+    TableRow line(List<String> cells, {bool bold = false}) => TableRow(
+      children: [
+        for (final (i, c) in cells.indexed)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Text(
+              c,
+              textAlign: i == 0 ? TextAlign.left : TextAlign.right,
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: bold ? FontWeight.w700 : FontWeight.w400,
+              ),
+            ),
+          ),
+      ],
+    );
+    return _card(
+      'GST · ஜிஎஸ்டி',
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Table(
+            children: [
+              line(['Rate', 'Taxable', 'CGST', 'SGST'], bold: true),
+              for (final g in rows)
+                line([
+                  '${g.rate == g.rate.roundToDouble() ? g.rate.toInt() : g.rate}%',
+                  rupees(g.taxable),
+                  rupees(g.cgst),
+                  rupees(g.sgst),
+                ]),
+            ],
+          ),
+          const Divider(),
+          Text(
+            'GST in sales ${rupees(total)} · GST paid on purchases ${rupees(paid)} · '
+            '${s.reports.gstBills(from, to)} tax invoices',
+            style: const TextStyle(fontSize: 15),
+          ),
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerRight,
+            child: OutlinedButton.icon(
+              onPressed: () async {
+                final csv = s.reports.gstCsv(from, to);
+                final path = await saveCsv(
+                  context,
+                  'gst-${from.year}-${from.month.toString().padLeft(2, '0')}-${from.day.toString().padLeft(2, '0')}.csv',
+                  csv,
+                );
+                if (path == null || !mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('Saved $path. Give it to your auditor.'),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.download),
+              label: const Text('GST to Excel'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   Widget _card(String title, Widget child) => Card(
     child: Padding(

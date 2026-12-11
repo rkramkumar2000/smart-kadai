@@ -1,11 +1,13 @@
 import 'package:sqlite3/sqlite3.dart';
 
+import '../billing/gst.dart';
 import '../data/shop_repository.dart';
 
 enum ReportPeriod {
   today('Today', 'இன்று'),
   week('Last 7 days', '7 நாள்'),
-  month('This month', 'இந்த மாதம்');
+  month('This month', 'இந்த மாதம்'),
+  lastMonth('Last month', 'போன மாதம்');
 
   const ReportPeriod(this.label, this.tamil);
   final String label;
@@ -19,6 +21,11 @@ enum ReportPeriod {
       ReportPeriod.today => (today, end),
       ReportPeriod.week => (today.subtract(const Duration(days: 6)), end),
       ReportPeriod.month => (DateTime(now.year, now.month, 1), end),
+      // For filing GST and checking the month just closed.
+      ReportPeriod.lastMonth => (
+        DateTime(now.year, now.month - 1, 1),
+        DateTime(now.year, now.month, 1),
+      ),
     };
   }
 }
@@ -202,6 +209,87 @@ GROUP BY i.product_id ORDER BY amt DESC LIMIT 10''',
     );
   }
 
+  /// GST inside the period's sales, one row per rate (regular GST bills
+  /// only: every bill made while GST was set to Regular).
+  List<GstRow> gstCollected(DateTime from, DateTime to) => [
+    for (final r in _db.select(
+      '''
+SELECT i.gst_rate AS r, COALESCE(SUM(i.taxable),0) AS t, COALESCE(SUM(i.gst_amount),0) AS g
+FROM sale_items i JOIN sales s ON s.id = i.sale_id
+WHERE s.status != 'CANCELLED' AND s.gst_mode = 'REGULAR'
+  AND s.created_at >= ? AND s.created_at < ?
+GROUP BY i.gst_rate ORDER BY i.gst_rate''',
+      [from.toIso8601String(), to.toIso8601String()],
+    ))
+      GstRow(
+        (r['r'] as num).toDouble(),
+        _r2((r['t'] as num).toDouble()),
+        _r2((r['g'] as num).toDouble()),
+      ),
+  ];
+
+  /// GST paid to suppliers on purchases in the period (input tax).
+  double gstPaid(DateTime from, DateTime to) => _r2(
+    (_db
+                .select(
+                  '''
+SELECT COALESCE(SUM(i.line_total - i.unit_cost * i.count),0) AS g
+FROM purchase_items i JOIN purchases p ON p.id = i.purchase_id
+WHERE i.gst_percent > 0 AND p.invoice_date >= ? AND p.invoice_date < ?''',
+                  [from.toIso8601String(), to.toIso8601String()],
+                )
+                .first['g']
+            as num)
+        .toDouble(),
+  );
+
+  /// Tax invoices printed in the period.
+  int gstBills(DateTime from, DateTime to) =>
+      _db.select(
+            "SELECT COUNT(*) AS n FROM sales WHERE status != 'CANCELLED' AND gst_bill = 1 AND created_at >= ? AND created_at < ?",
+            [from.toIso8601String(), to.toIso8601String()],
+          ).first['n']
+          as int;
+
+  /// Every regular-GST sale line in the period, for the auditor.
+  String gstCsv(DateTime from, DateTime to) {
+    final rows = _db.select(
+      '''
+SELECT s.bill_no, s.created_at, s.gst_bill, s.customer_gstin,
+  COALESCE(c.name, s.customer_name) AS cname, p.name_en, p.hsn,
+  i.gst_rate, i.taxable, i.gst_amount, i.line_total
+FROM sale_items i JOIN sales s ON s.id = i.sale_id
+JOIN products p ON p.id = i.product_id
+LEFT JOIN customers c ON c.id = s.customer_id
+WHERE s.status != 'CANCELLED' AND s.gst_mode = 'REGULAR'
+  AND s.created_at >= ? AND s.created_at < ?
+ORDER BY s.bill_no''',
+      [from.toIso8601String(), to.toIso8601String()],
+    );
+    final out = StringBuffer(
+      'Bill no,Date,Tax invoice,Customer,Customer GSTIN,Product,HSN,GST %,Taxable,CGST,SGST,Amount\n',
+    );
+    for (final r in rows) {
+      final g = GstRow(
+        (r['gst_rate'] as num).toDouble(),
+        (r['taxable'] as num).toDouble(),
+        (r['gst_amount'] as num).toDouble(),
+      );
+      out.writeln(
+        [
+          r['bill_no'],
+          (r['created_at'] as String).substring(0, 10),
+          r['gst_bill'] == 1 ? 'Yes' : 'No',
+          r['cname'] ?? '', r['customer_gstin'], r['name_en'], r['hsn'], //
+          _qty(g.rate), g.taxable, g.cgst, g.sgst, r['line_total'],
+        ].map(_csv).join(','),
+      );
+    }
+    return out.toString();
+  }
+
+  static double _r2(double v) => (v * 100).roundToDouble() / 100;
+
   /// The day's figures as a short WhatsApp message, in English and Tamil.
   /// Profit is left out unless [withProfit].
   String daySummaryText(
@@ -248,6 +336,8 @@ GROUP BY i.product_id ORDER BY amt DESC LIMIT 10''',
     if (r.purchases > 0) {
       out.writeln('Purchases · கொள்முதல்: ${rs(r.purchases)}');
     }
+    final gst = gstCollected(from, to).fold(0.0, (t, g) => t + g.tax);
+    if (gst > 0) out.writeln('GST in sales · ஜிஎஸ்டி: ${rs(_r2(gst))}');
     if (withProfit) out.writeln('Profit · லாபம்: ${rs(r.netProfit)}');
     if (cancelled > 0) out.writeln('Cancelled bills · ரத்து: $cancelled');
     if (r.topItems.isNotEmpty) {

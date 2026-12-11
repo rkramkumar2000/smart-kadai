@@ -10,6 +10,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 
 import '../app_state.dart';
 import '../billing/bill.dart';
+import '../billing/gst.dart';
 import '../core/units.dart';
 import 'bill_printer.dart';
 
@@ -109,6 +110,12 @@ Future<ui.Image> drawBill(
   if (shop.gstin.isNotEmpty) {
     line('GSTIN: ${shop.gstin}', 22, align: TextAlign.center);
   }
+  final tax = shop.taxInvoice(b);
+  if (tax) line('TAX INVOICE', 26, bold: true, align: TextAlign.center);
+  if (shop.gstMode == GstMode.composition) {
+    line('BILL OF SUPPLY', 26, bold: true, align: TextAlign.center);
+    line(compositionNote, 20, align: TextAlign.center);
+  }
   rule();
   final d = b.at;
   final when =
@@ -119,10 +126,19 @@ Future<ui.Image> drawBill(
   if (b.bill.customerName.isNotEmpty) {
     line('Customer: ${b.bill.customerName}', 24);
   }
+  if (tax && b.bill.customerGstin.isNotEmpty) {
+    line('Customer GSTIN: ${b.bill.customerGstin}', 22);
+  }
   rule();
   for (final l in b.bill.lines) {
     final ta = l.product.nameTa.isEmpty ? '' : ' ${l.product.nameTa}';
     line('${l.product.nameEn}$ta ${l.unitLabel}', 24);
+    if (tax) {
+      line(
+        '   ${l.product.hsn.isEmpty ? '' : 'HSN ${l.product.hsn} · '}GST ${formatQty(l.gstRate)}%',
+        20,
+      );
+    }
     final qty = l.variant == null
         ? l.product.stockUnit.format(l.count)
         : formatQty(l.count);
@@ -136,6 +152,21 @@ Future<ui.Image> drawBill(
   }
   row('TOTAL', _money(b.bill.total), 34, bold: true);
   line('${b.bill.lines.length} items · ${b.mode.label}', 20);
+  if (tax) {
+    rule();
+    final rows = billGst(b.bill);
+    for (final g in rows) {
+      row('GST ${formatQty(g.rate)}% on ${_money(g.taxable)}', '', 20);
+      row('   CGST ${formatQty(g.rate / 2)}%', _money(g.cgst), 20);
+      row('   SGST ${formatQty(g.rate / 2)}%', _money(g.sgst), 20);
+    }
+    row(
+      'Total GST (included)',
+      _money(rows.fold(0.0, (t, g) => t + g.tax)),
+      22,
+      bold: true,
+    );
+  }
   if (balanceDue != null && balanceDue > 0) {
     line('Total due now: ${_money(balanceDue)}', 24, bold: true);
   }

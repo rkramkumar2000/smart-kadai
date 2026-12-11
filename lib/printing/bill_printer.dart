@@ -8,6 +8,7 @@ import 'package:printing/printing.dart';
 
 import '../app_state.dart';
 import '../billing/bill.dart';
+import '../billing/gst.dart';
 import '../core/units.dart';
 import 'escpos.dart';
 
@@ -40,6 +41,7 @@ class ShopHeader {
     this.gstin = '',
     this.footer = 'Thank you. Visit again!',
     this.upiId = '',
+    this.gstMode = GstMode.off,
   });
 
   final String name;
@@ -50,6 +52,13 @@ class ShopHeader {
 
   /// Printed as a QR code on credit bills so the customer can pay later.
   final String upiId;
+
+  /// Regular GST prints tax invoices when asked; composition prints its
+  /// line on every bill.
+  final GstMode gstMode;
+
+  /// This bill prints as a GST tax invoice.
+  bool taxInvoice(SavedBill b) => gstMode == GstMode.regular && b.bill.gstBill;
 }
 
 /// Builds the customer bill as a PDF. Product names are printed in English,
@@ -81,6 +90,7 @@ Future<Uint8List> buildBillPdf(
       '${d.day.toString().padLeft(2, '0')}-${d.month.toString().padLeft(2, '0')}-${d.year} '
       '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
   final (format, margin) = billPage(paper, printer);
+  final tax = shop.taxInvoice(b);
 
   final children = <pw.Widget>[
     pw.Text(
@@ -105,6 +115,12 @@ Future<Uint8List> buildBillPdf(
         textAlign: pw.TextAlign.center,
         style: small,
       ),
+    if (tax)
+      pw.Text('TAX INVOICE', textAlign: pw.TextAlign.center, style: bold),
+    if (shop.gstMode == GstMode.composition) ...[
+      pw.Text('BILL OF SUPPLY', textAlign: pw.TextAlign.center, style: bold),
+      pw.Text(compositionNote, textAlign: pw.TextAlign.center, style: small),
+    ],
     pw.Divider(thickness: 0.5),
     pw.Row(
       mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
@@ -116,6 +132,8 @@ Future<Uint8List> buildBillPdf(
     if (b.cashier.isNotEmpty) pw.Text('By ${b.cashier}', style: small),
     if (b.bill.customerName.isNotEmpty)
       pw.Text('Customer: ${_latin(b.bill.customerName)}', style: body),
+    if (tax && b.bill.customerGstin.isNotEmpty)
+      pw.Text('Customer GSTIN: ${b.bill.customerGstin}', style: body),
     pw.Divider(thickness: 0.5),
     for (final l in b.bill.lines)
       pw.Padding(
@@ -124,6 +142,11 @@ Future<Uint8List> buildBillPdf(
           crossAxisAlignment: pw.CrossAxisAlignment.stretch,
           children: [
             pw.Text('${l.product.nameEn} ${l.unitLabel}', style: body),
+            if (tax)
+              pw.Text(
+                '  ${l.product.hsn.isEmpty ? '' : 'HSN ${l.product.hsn} - '}GST ${formatQty(l.gstRate)}%',
+                style: small,
+              ),
             pw.Row(
               mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
               children: [
@@ -178,6 +201,19 @@ Future<Uint8List> buildBillPdf(
       '${b.bill.lines.length} items - Paid by ${b.mode.label}',
       style: small,
     ),
+    if (tax) ...[
+      pw.Divider(thickness: 0.5),
+      for (final g in billGst(b.bill))
+        pw.Text(
+          'GST ${formatQty(g.rate)}%: taxable ${money(g.taxable)}, '
+          'CGST ${money(g.cgst)}, SGST ${money(g.sgst)}',
+          style: small,
+        ),
+      pw.Text(
+        'Total GST ${money(billGst(b.bill).fold(0.0, (t, g) => t + g.tax))} (included in prices)',
+        style: small,
+      ),
+    ],
     if (balanceDue != null && balanceDue > 0)
       pw.Text('Total due now: ${money(balanceDue)}', style: bold),
     if (shop.upiId.isNotEmpty && b.mode == PaymentMode.credit) ...[
@@ -364,13 +400,14 @@ ShopHeader shopHeader(AppState s) => ShopHeader(
   gstin: s.repo.setting('shop_gstin'),
   footer: s.repo.setting('bill_footer', 'Thank you. Visit again!'),
   upiId: s.repo.setting('upi_id'),
+  gstMode: s.repo.gstMode,
 );
 
 /// Printer fonts have only English letters; other letters become "?".
 String _latin(String t) => t.replaceAll(RegExp(r'[^\x20-\x7E]'), '?');
 
 /// The bill as a WhatsApp message, in English and Tamil.
-String billText(SavedBill b, String shopName) {
+String billText(SavedBill b, String shopName, {GstMode gstMode = GstMode.off}) {
   String money(double v) => v == v.roundToDouble()
       ? '₹${v.toStringAsFixed(0)}'
       : '₹${v.toStringAsFixed(2)}';
@@ -389,6 +426,16 @@ String billText(SavedBill b, String shopName) {
   out.writeln();
   if (b.bill.discount > 0) {
     out.writeln('Discount: -${money(b.bill.discount)}');
+  }
+  if (gstMode == GstMode.regular && b.bill.gstBill) {
+    for (final g in billGst(b.bill)) {
+      out.writeln(
+        'GST ${formatQty(g.rate)}%: CGST ${money(g.cgst)} + SGST ${money(g.sgst)}',
+      );
+    }
+    if (b.bill.customerGstin.isNotEmpty) {
+      out.writeln('Customer GSTIN: ${b.bill.customerGstin}');
+    }
   }
   out
     ..writeln('*Total · மொத்தம்: ${money(b.bill.total)}* (${b.mode.label})')

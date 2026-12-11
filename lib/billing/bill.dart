@@ -23,6 +23,7 @@ class BillLine {
     this.spokenText,
     this.wholesale = false,
     this.price,
+    this.gst,
   });
 
   final Product product;
@@ -41,6 +42,12 @@ class BillLine {
   /// A price the owner typed for this bill only. Null uses the list price.
   final double? price;
 
+  /// The GST rate saved with a past bill. Null uses the product's rate.
+  final double? gst;
+
+  /// GST rate in percent for this line. The price includes it.
+  double get gstRate => gst ?? product.gstRate;
+
   /// The list price for this line (retail or wholesale).
   double get listPrice =>
       variant?.priceFor(wholesale: wholesale) ??
@@ -57,6 +64,7 @@ class BillLine {
     spokenText: spokenText,
     wholesale: wholesale,
     price: p,
+    gst: gst,
   );
 
   double get total => (unitPrice * count * 100).roundToDouble() / 100;
@@ -87,6 +95,7 @@ class BillLine {
     spokenText: spokenText,
     wholesale: wholesale,
     price: price,
+    gst: gst,
   );
 
   BillLine withWholesale(bool w) => BillLine(
@@ -96,6 +105,7 @@ class BillLine {
     enteredBy: enteredBy,
     spokenText: spokenText,
     wholesale: w,
+    gst: gst,
   );
 
   BillLine withVariant(ProductVariant? v) => BillLine(
@@ -105,6 +115,7 @@ class BillLine {
     enteredBy: enteredBy,
     spokenText: spokenText,
     wholesale: wholesale,
+    gst: gst,
   );
 }
 
@@ -124,6 +135,13 @@ class Bill {
 
   /// Rupees taken off the whole bill.
   double discount = 0;
+
+  /// Print this bill as a GST tax invoice (regular GST shops, when the
+  /// customer asks). GST is counted on every bill either way.
+  bool gstBill = false;
+
+  /// The customer's GSTIN on a tax invoice, if they gave one.
+  String customerGstin = '';
 
   /// The customer the bill is for. Needed for credit (kadan) bills.
   String? customerId;
@@ -164,6 +182,8 @@ Map<String, Object?> billToJson(Bill b) => {
   'customerId': b.customerId,
   'customerName': b.customerName,
   'customerPhone': b.customerPhone,
+  'gstBill': b.gstBill,
+  'customerGstin': b.customerGstin,
   'lines': [
     for (final l in b.lines)
       {
@@ -184,7 +204,9 @@ Bill billFromJson(Map<String, dynamic> j, Map<String, Product> products) {
     ..discount = (j['discount'] as num? ?? 0).toDouble()
     ..customerId = j['customerId'] as String?
     ..customerName = j['customerName'] as String? ?? ''
-    ..customerPhone = j['customerPhone'] as String? ?? '';
+    ..customerPhone = j['customerPhone'] as String? ?? ''
+    ..gstBill = j['gstBill'] == true
+    ..customerGstin = j['customerGstin'] as String? ?? '';
   for (final l in (j['lines'] as List? ?? const [])) {
     final m = l as Map<String, dynamic>;
     final p = products[m['product']];

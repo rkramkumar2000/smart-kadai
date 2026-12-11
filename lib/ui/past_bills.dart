@@ -100,7 +100,7 @@ class _PastBillsState extends State<_PastBills> {
             TextButton(
               onPressed: () => sendOnWhatsApp(
                 context,
-                billText(saved, s.shopName),
+                billText(saved, s.shopName, gstMode: s.repo.gstMode),
                 phone: saved.bill.customerPhone,
               ),
               child: Text(t('WhatsApp', 'வாட்ஸ்அப்')),

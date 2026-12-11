@@ -16,7 +16,7 @@ class AppDatabase {
 
   final Database db;
 
-  static const _schemaVersion = 6;
+  static const _schemaVersion = 7;
 
   void _migrate() {
     final v = db.userVersion;
@@ -263,6 +263,22 @@ ALTER TABLE sales ADD COLUMN device_id TEXT;
 ALTER TABLE sales ADD COLUMN device_bill_no INTEGER;
 -- On a phone: the PC's number for the bill once it is sent.
 ALTER TABLE sales ADD COLUMN pc_bill_no INTEGER;
+''');
+    }
+    if (v < 7) {
+      // GST: rate and HSN per product, tax worked out on every sale line,
+      // and tax invoices for customers who ask for one.
+      db.execute('''
+ALTER TABLE products ADD COLUMN gst_rate REAL NOT NULL DEFAULT 0;
+ALTER TABLE products ADD COLUMN hsn TEXT NOT NULL DEFAULT '';
+ALTER TABLE sale_items ADD COLUMN gst_rate REAL NOT NULL DEFAULT 0;
+ALTER TABLE sale_items ADD COLUMN taxable REAL NOT NULL DEFAULT 0;
+ALTER TABLE sale_items ADD COLUMN gst_amount REAL NOT NULL DEFAULT 0;
+ALTER TABLE sales ADD COLUMN gst_bill INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE sales ADD COLUMN customer_gstin TEXT NOT NULL DEFAULT '';
+-- The name typed on a tax invoice for a customer not in the credit book.
+ALTER TABLE sales ADD COLUMN customer_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE sales ADD COLUMN gst_mode TEXT NOT NULL DEFAULT 'OFF';
 ''');
     }
     db.userVersion = _schemaVersion;
