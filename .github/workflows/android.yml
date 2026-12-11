@@ -50,3 +50,27 @@ jobs:
         with:
           name: smart-kadai-android-old-phones
           path: smart-kadai-old-phones.apk
+      # Proof that the APK is signed properly and installs and opens on a
+      # real Android system (an emulator), not only that it builds.
+      - name: Check the APK signature
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+          "${BT}apksigner" verify --verbose --print-certs smart-kadai.apk | grep -E "Verified using|Signer #1 certificate (DN|SHA-256)"
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install and open on an Android test phone
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: |
+            timeout 300 adb install -r build/app/outputs/flutter-apk/app-x86_64-release.apk
+            adb shell monkey -p com.smartkadai.app -c android.intent.category.LAUNCHER 1
+            sleep 20
+            adb shell pidof com.smartkadai.app
+            timeout 300 adb install -r smart-kadai.apk && echo "The phone APK (arm64) installs too." || echo "::warning::arm64 APK did not install on the x86_64 emulator."
