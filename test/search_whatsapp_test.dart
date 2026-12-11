@@ -88,4 +88,21 @@ void main() {
     await t.pumpAndSettle();
     expect(state.bill.lines.single.product.nameEn, 'Sugar');
   });
+
+  testWidgets('phone: WhatsApp bill shows after saving', (t) async {
+    t.view.physicalSize = const Size(1080, 2340);
+    t.view.devicePixelRatio = 2.6;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(SmartKadaiApp(state: state));
+    await t.pumpAndSettle();
+    state.handleTyped('hamam soap');
+    await t.pumpAndSettle();
+    await t.tap(find.textContaining('Cash').first);
+    await t.pumpAndSettle();
+    expect(state.lastBill, isNotNull);
+    expect(
+      find.byKey(const ValueKey('last-bill-whatsapp')).hitTestable(),
+      findsOneWidget,
+    );
+  });
 }
