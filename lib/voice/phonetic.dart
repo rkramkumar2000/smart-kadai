@@ -62,6 +62,10 @@ final _spaces = RegExp(r'\s+');
 
 /// Sound key for one word.
 String wordKey(String word) {
+  // Digits with a decimal point stay as they are: "1.5" is one and a half,
+  // not 15. A full stop at the end of a sentence is dropped.
+  final n = RegExp(r'^(\d+(?:\.\d+)?)\.?$').firstMatch(word.trim());
+  if (n != null) return n[1]!;
   var w = transliterateTamil(word).toLowerCase();
   w = w.replaceAll(_nonLetters, '');
   if (w.isEmpty) return w;

@@ -522,13 +522,14 @@ LEFT JOIN devices d ON d.id = s.device_id WHERE s.id = ?''',
       if (!m.needsConfirmation && m.product != null) {
         sure++;
         bill.add(
-          BillLine(
-            product: m.product!,
-            variant: m.variant,
-            count: m.count,
-            enteredBy: method,
-            spokenText: item.text,
-          ),
+          _rupeeLine(m.product!, item, method) ??
+              BillLine(
+                product: m.product!,
+                variant: m.variant,
+                count: m.count,
+                enteredBy: method,
+                spokenText: item.text,
+              ),
         );
       } else if (item.nameWords.join().length <= 2) {
         // A stray sound such as "ji" or "um": not worth a question.
@@ -586,15 +587,33 @@ LEFT JOIN devices d ON d.id = s.device_id WHERE s.id = ?''',
       m.spoken.unit,
     );
     bill.add(
-      BillLine(
-        product: product,
-        variant: pick.variant,
-        count: pick.count,
-        enteredBy: EntryMethod.voice,
-        spokenText: m.spoken.text,
-      ),
+      _rupeeLine(product, m.spoken, EntryMethod.voice) ??
+          BillLine(
+            product: product,
+            variant: pick.variant,
+            count: pick.count,
+            enteredBy: EntryMethod.voice,
+            spokenText: m.spoken.text,
+          ),
     );
     notifyListeners();
+  }
+
+  /// "20 ரூபாய் கடலை": a loose line worth that many rupees at the product's
+  /// price per stock unit. Null when no rupees were said or the product has
+  /// no loose price.
+  BillLine? _rupeeLine(Product p, SpokenItem item, EntryMethod method) {
+    final rs = item.rupees;
+    if (rs == null) return null;
+    final price = p.priceFor(wholesale: bill.wholesale);
+    if (price <= 0) return null;
+    return BillLine(
+      product: p,
+      variant: null,
+      count: rs / price,
+      enteredBy: method,
+      spokenText: item.text,
+    );
   }
 
   /// Best catalogue guess for a product name read from a supplier bill,
