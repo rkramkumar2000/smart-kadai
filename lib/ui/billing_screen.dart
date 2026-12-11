@@ -64,24 +64,34 @@ class _BillingScreenState extends State<BillingScreen> {
     final before = s.bill.lines.length;
     s.handleTyped(code);
     if (s.bill.lines.length == before && s.findByBarcode(code) == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            tt(
-              'No product has barcode $code. Add it in Products.',
-              'இந்த பார்கோடு உள்ள பொருள் இல்லை.',
-            ),
-            style: const TextStyle(fontSize: 15),
-          ),
-        ),
-      );
+      _unknownBarcode(code);
     }
   }
 
   void _submit() {
-    s.handleTyped(_input.text);
+    final text = _input.text.trim();
+    s.handleTyped(text);
     _input.clear();
     _refocus();
+    // A USB scanner types the barcode and presses Enter. An unknown code
+    // would otherwise do nothing at all.
+    if (RegExp(r'^\d{6,}$').hasMatch(text) && s.findByBarcode(text) == null) {
+      _unknownBarcode(text);
+    }
+  }
+
+  void _unknownBarcode(String code) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          tt(
+            'No product has barcode $code. Add it in Products.',
+            'இந்த பார்கோடு உள்ள பொருள் இல்லை.',
+          ),
+          style: const TextStyle(fontSize: 15),
+        ),
+      ),
+    );
   }
 
   Future<void> _pay(PaymentMode mode) async {

@@ -9,6 +9,7 @@ class SpokenItem {
     required this.nameWords,
     this.quantity,
     this.unit,
+    this.rupees,
   });
 
   /// The words that made up this item, as heard.
@@ -23,9 +24,13 @@ class SpokenItem {
   /// Spoken unit, for example KG. Null when none was said.
   final Unit? unit;
 
+  /// "20 ரூபாய் கடலை": the customer wants this many rupees' worth.
+  final double? rupees;
+
   @override
   String toString() =>
-      'SpokenItem(${nameWords.join(' ')}, qty: $quantity, unit: ${unit?.code})';
+      'SpokenItem(${nameWords.join(' ')}, qty: $quantity, unit: ${unit?.code}'
+      '${rupees == null ? '' : ', rs: $rupees'})';
 }
 
 /// Splits one spoken order such as
@@ -54,6 +59,18 @@ class UtteranceParser {
     for (var i = 0; i < raw.length; i++) {
       final word = raw[i];
       final key = word == ',' ? ',' : wordKey(word);
+      if (word != ',' && _v.isRupee(word, key)) {
+        // "20 rupees": the number just said is money, not a quantity.
+        // "₹20": the next number is money.
+        if (b.quantity != null && b.unit == null && b.rupees == null) {
+          b.rupees = b.quantity;
+          b.quantity = null;
+        } else {
+          b.rupeesNext = true;
+        }
+        b.raw.add(word);
+        continue;
+      }
       if (key.isEmpty) continue;
 
       if (_v.joins.contains(key)) {
@@ -70,9 +87,18 @@ class UtteranceParser {
       final unit = _v.unit(word, key);
 
       if (number != null) {
+        if (b.rupeesNext && b.rupees == null) {
+          b.rupees = number;
+          b.rupeesNext = false;
+          b.qtyAfterWords = b.words.isNotEmpty;
+          b.raw.add(word);
+          continue;
+        }
         // "oru kilo" / "250 gram": number followed by a unit stays together.
         // A number after a finished item starts a new one.
-        if (b.quantity != null || (b.words.isNotEmpty && b.qtyAfterWords)) {
+        if (b.quantity != null ||
+            (b.rupees != null && b.words.isNotEmpty) ||
+            (b.words.isNotEmpty && b.qtyAfterWords)) {
           close();
         }
         if (b.quantity == null) {
@@ -95,7 +121,9 @@ class UtteranceParser {
       // A product word. If the current item already has its name and its
       // quantity came after the name ("kadalai rendu"), this word starts the
       // next item.
-      if (b.words.isNotEmpty && b.quantity != null && b.qtyAfterWords) {
+      if (b.words.isNotEmpty &&
+          (b.quantity != null || b.rupees != null) &&
+          b.qtyAfterWords) {
         close();
       }
       b.words.add(key);
@@ -111,6 +139,8 @@ class _Builder {
   final List<String> raw = [];
   double? quantity;
   Unit? unit;
+  double? rupees;
+  bool rupeesNext = false;
   bool qtyAfterWords = false;
 
   SpokenItem? build() {
@@ -120,6 +150,7 @@ class _Builder {
       nameWords: List.of(words),
       quantity: quantity == null ? null : roundQty(quantity!),
       unit: unit,
+      rupees: rupees == null || rupees! <= 0 ? null : rupees,
     );
   }
 }

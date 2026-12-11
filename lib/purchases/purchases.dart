@@ -203,6 +203,12 @@ VALUES (?,?,?,?,?,?,?,?,?)''');
             _round2(withGst),
             l.product.id,
           ]);
+          // Every other size of the product costs the same per stock unit,
+          // so profit stays right whichever size is sold.
+          _db.execute(
+            'UPDATE product_variants SET purchase_price = ROUND(? * stock_factor, 2) WHERE product_id = ? AND id IS NOT ?',
+            [withGst, l.product.id, l.variant?.id],
+          );
           if (l.variant != null) {
             _db.execute(
               'UPDATE product_variants SET purchase_price = ? WHERE id = ?',

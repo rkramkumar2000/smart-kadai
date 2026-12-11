@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:printing/printing.dart';
 
 import '../app_state.dart';
 import '../auth/auth.dart';
@@ -55,8 +56,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _snack('Shop details saved');
   }
 
+  /// Printers on this PC, for the bill printer choice. Empty when the
+  /// list cannot be read.
+  late final Future<List<Printer>> _printers = Printing.listPrinters().then(
+    (l) => l,
+    onError: (Object _) => <Printer>[],
+  );
+
   Future<void> _testPrint() async {
     final b = Bill();
+    if (s.activeProducts.isEmpty) {
+      _snack('Add a product first.');
+      return;
+    }
     final p = s.activeProducts.first;
     b.add(
       BillLine(
@@ -384,6 +396,51 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ),
                         ),
                     ],
+                  ),
+                  FutureBuilder<List<Printer>>(
+                    future: _printers,
+                    builder: (context, snap) {
+                      final list = snap.data ?? const <Printer>[];
+                      final chosen = s.repo.setting('bill_printer');
+                      final names = {
+                        for (final p in list) p.name,
+                        if (chosen.isNotEmpty) chosen,
+                      }.toList();
+                      return Padding(
+                        padding: const EdgeInsets.only(top: 12),
+                        child: DropdownButtonFormField<String>(
+                          isExpanded: true,
+                          initialValue: chosen,
+                          decoration: const InputDecoration(
+                            labelText: 'Bill printer',
+                            helperText:
+                                'Pick the thermal printer (for example TVS RP 3160) '
+                                'to print with one touch. "Ask every time" opens '
+                                'the print window.',
+                            helperMaxLines: 3,
+                          ),
+                          items: [
+                            const DropdownMenuItem(
+                              value: '',
+                              child: Text('Ask every time'),
+                            ),
+                            for (final n in names)
+                              DropdownMenuItem(
+                                value: n,
+                                child: Text(
+                                  list.any((p) => p.name == n)
+                                      ? n
+                                      : '$n (not connected)',
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                          ],
+                          onChanged: (v) => setState(
+                            () => s.repo.setSetting('bill_printer', v ?? ''),
+                          ),
+                        ),
+                      );
+                    },
                   ),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,

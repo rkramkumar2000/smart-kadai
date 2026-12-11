@@ -158,6 +158,34 @@ const List<String> _joinWords = [
   ',',
 ];
 
+/// Rupee words: "20 ரூபாய்க்கு கடலை" or "10 rupees chocolate" asks for that
+/// many rupees' worth, not 20 KG.
+const List<String> _rupeeWords = [
+  'ரூபாய்',
+  'ரூபாய்க்கு',
+  'ரூபா',
+  'ரூபாக்கு',
+  'ரூவா',
+  'ரூவாய்',
+  'ரூவாய்க்கு',
+  'ரூவாக்கு',
+  'ருபாய்',
+  'ருபாய்க்கு',
+  'rupees',
+  'rupee',
+  'rupay',
+  'rupai',
+  'rupaikku',
+  'rupaiku',
+  'rupa',
+  'ruba',
+  'rooba',
+  'roopa',
+  'ruva',
+  'ruvaikku',
+  'rs',
+];
+
 /// Filler words dropped from product names.
 const List<String> _fillerWords = [
   'kudunga',
@@ -190,6 +218,9 @@ class Vocabulary {
     for (final w in _fillerWords) {
       fillers.add(wordKey(w));
     }
+    for (final w in _rupeeWords) {
+      rupees.add(wordKey(w));
+    }
   }
 
   static final Vocabulary instance = Vocabulary._();
@@ -199,6 +230,13 @@ class Vocabulary {
   final Map<String, Unit> units = {};
   final Set<String> joins = {};
   final Set<String> fillers = {};
+  final Set<String> rupees = {};
+
+  /// True for "ரூபாய்", "rupees", "rs" and "₹".
+  bool isRupee(String rawWord, String key) =>
+      rawWord.trim() == '₹' ||
+      rawWord.toLowerCase().replaceAll('.', '') == 'rs' ||
+      rupees.contains(key);
 
   /// Unit for a spoken word, checking abbreviations on the raw word first.
   Unit? unit(String rawWord, String key) =>

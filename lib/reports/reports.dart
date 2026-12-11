@@ -227,7 +227,7 @@ GROUP BY s.user_id, s.device_id ORDER BY t DESC''',
     final rows = _db.select(
       '''
 SELECT s.bill_no, s.created_at, s.payment_mode, p.code, p.name_en, p.name_ta,
-  COALESCE(v.quantity || ' ' || v.unit, p.stock_unit || ' loose') AS size,
+  v.quantity AS vq, v.unit AS vu, p.stock_unit AS su,
   i.count, i.unit_price, i.line_total, i.cost_total, i.entered_by
 FROM sale_items i JOIN sales s ON s.id = i.sale_id
 JOIN products p ON p.id = i.product_id
@@ -246,8 +246,12 @@ ORDER BY s.bill_no''',
           (r['created_at'] as String)
               .replaceFirst('T', ' ')
               .substring(0, 16), //
-          r['payment_mode'], r['code'], r['name_en'], r['name_ta'], r['size'],
-          r['count'], r['unit_price'], r['line_total'], r['cost_total'],
+          r['payment_mode'], r['code'], r['name_en'], r['name_ta'], //
+          _size(r, loose: true),
+          _qty(r['count']),
+          r['unit_price'],
+          r['line_total'],
+          r['cost_total'],
           r['entered_by'],
         ].map(_csv).join(','),
       );
@@ -260,7 +264,7 @@ ORDER BY s.bill_no''',
     final rows = _db.select(
       '''
 SELECT pu.invoice_date, su.name AS supplier, pu.invoice_no, p.code, p.name_en,
-  COALESCE(v.quantity || ' ' || v.unit, p.stock_unit) AS size,
+  v.quantity AS vq, v.unit AS vu, p.stock_unit AS su,
   i.count, i.unit_cost, i.gst_percent, i.line_total
 FROM purchase_items i JOIN purchases pu ON pu.id = i.purchase_id
 JOIN suppliers su ON su.id = pu.supplier_id
@@ -277,12 +281,24 @@ ORDER BY pu.invoice_date''',
       out.writeln(
         [
           (r['invoice_date'] as String).substring(0, 10), r['supplier'], //
-          r['invoice_no'], r['code'], r['name_en'], r['size'], r['count'],
+          r['invoice_no'], r['code'], r['name_en'], _size(r), _qty(r['count']),
           r['unit_cost'], r['gst_percent'], r['line_total'],
         ].map(_csv).join(','),
       );
     }
     return out.toString();
+  }
+
+  /// "250 GRAM", or "KG loose" for a loose sale.
+  static String _size(Row r, {bool loose = false}) => r['vq'] == null
+      ? '${r['su']}${loose ? ' loose' : ''}'
+      : '${_qty(r['vq'])} ${r['vu']}';
+
+  /// 2 instead of 2.0; at most 3 decimals.
+  static String _qty(Object? v) {
+    final d = (v as num).toDouble();
+    final r = (d * 1000).roundToDouble() / 1000;
+    return r == r.truncateToDouble() ? '${r.toInt()}' : '$r';
   }
 
   static String _csv(Object? v) {

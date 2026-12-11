@@ -55,6 +55,33 @@ desktop app comes first; Android follows from the same Flutter code.
 - Voice: say "ok" between items: "ok hamam 1 packet ok salt 1 kg".
 - Offline local SQLite database on the PC.
 
+## Bill printer (TVS and other thermal printers)
+
+The PC prints through the printer's Windows driver, so any thermal printer
+with a Windows driver works: TVS RP 3160 Gold, RP 3200, RP 3230, Epson,
+Retsol and others.
+
+1. Install the TVS driver from tvs-e.in and print its self-test page from
+   Windows (Settings > Printers > Print test page).
+2. In the driver's Printing preferences, choose the roll paper size (80 mm
+   or 58 mm). If it offers a long receipt size such as 80 x 3276 mm and
+   "cut at end of document", use those so each bill is cut right after
+   its last line instead of after a full page.
+3. In Smart Kadai: Settings > Bill printing, pick 80 mm or 58 mm roll, pick
+   the printer under **Bill printer**, and press **Print a test bill**.
+   With a bill printer chosen, bills print with one touch and no print
+   window. Turn on "Print every bill when it is saved" for automatic
+   printing.
+
+The bill keeps to the printer's printable width (72 mm on an 80 mm roll,
+48 mm on a 58 mm roll) so amounts are not cut off. Bills print in English
+letters; Tamil names are not printed yet.
+
+A Bluetooth printer works on the PC once it is paired and installed as a
+Windows printer. Printing straight from an Android phone to a Bluetooth
+thermal printer is not supported yet: phone bills print on the PC's bill
+printer (Settings > Phones > print phone bills).
+
 ## Voice through Chrome (free)
 
 Speech-to-text uses Google Chrome's built-in speech recognition, which is
