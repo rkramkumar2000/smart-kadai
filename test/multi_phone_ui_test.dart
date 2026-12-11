@@ -170,7 +170,7 @@ void main() {
       await wait(t, 200);
     }
     expect(pc.today.bills, 1);
-    expect(find.textContaining('Bill 1 saved'), findsOneWidget);
+    expect(find.textContaining('Bill 1 saved'), findsWidgets);
     final row = pc.repo.db.select('SELECT * FROM sales').single;
     expect(row['user_id'], s.user!.id);
 

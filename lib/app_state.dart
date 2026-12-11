@@ -414,6 +414,41 @@ LEFT JOIN devices d ON d.id = s.device_id WHERE s.id = ?''',
       c.product,
   ];
 
+  /// Products for the search box as the name is typed: names that start
+  /// with the typed letters first, then names that contain them. When no
+  /// name has the letters, names that sound like them (so "sakkarai"
+  /// still finds Sugar).
+  List<Product> searchProducts(String text, {int limit = 8}) {
+    final q = text.trim().toLowerCase();
+    if (q.isEmpty || RegExp(r'^\d+$').hasMatch(q)) return const [];
+    final starts = <Product>[];
+    final contains = <Product>[];
+    for (final p in activeProducts) {
+      final names = [
+        p.nameEn.toLowerCase(),
+        p.nameTanglish.toLowerCase(),
+        p.nameTa,
+        p.code.toLowerCase(),
+      ].where((n) => n.isNotEmpty);
+      if (names.any(
+        (n) =>
+            n.startsWith(q) ||
+            n.split(RegExp(r'\s+')).any((w) => w.startsWith(q)),
+      )) {
+        starts.add(p);
+      } else if (names.any((n) => n.contains(q))) {
+        contains.add(p);
+      }
+    }
+    final out = [...starts, ...contains];
+    if (out.isEmpty && q.length >= 3) {
+      for (final p in findByVoice(q)) {
+        if (!out.contains(p)) out.add(p);
+      }
+    }
+    return out.take(limit).toList();
+  }
+
   void _onSpeech(SpeechResult r) {
     if (!r.isFinal) {
       heard = r.text;

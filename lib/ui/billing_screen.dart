@@ -40,15 +40,33 @@ class _BillingScreenState extends State<BillingScreen> {
   @override
   void initState() {
     super.initState();
+    // The matching products show under the box as each letter is typed.
+    _input.addListener(_typing);
     // "பில் போடு" / "cash" / "UPI" spoken at the counter saves the bill.
     _voiceSaves = s.voiceSaves.listen((m) {
       if (mounted) _pay(m);
     });
   }
 
+  String _lastTyped = '';
+
+  void _typing() {
+    if (_input.text == _lastTyped) return;
+    _lastTyped = _input.text;
+    setState(() {});
+  }
+
+  /// A product picked from the list under the box goes on the bill.
+  void _pickTyped(Product p) {
+    s.addTap(p);
+    _input.clear();
+    _refocus();
+  }
+
   @override
   void dispose() {
     _voiceSaves?.cancel();
+    _input.removeListener(_typing);
     _input.dispose();
     _inputFocus.dispose();
     super.dispose();
@@ -159,7 +177,7 @@ class _BillingScreenState extends State<BillingScreen> {
             TextButton(
               onPressed: () {
                 messenger.hideCurrentSnackBar();
-                sendOnWhatsApp(
+                sendBillOnWhatsApp(
                   context,
                   billText(saved, s.shopName, gstMode: s.repo.gstMode),
                   phone: saved.bill.customerPhone,
@@ -514,6 +532,38 @@ class _BillingScreenState extends State<BillingScreen> {
     );
   }
 
+  /// Products matching what is typed, as buttons under the box.
+  Widget _suggestions() {
+    final found = s.searchProducts(_input.text);
+    if (found.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: SizedBox(
+        height: 48,
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          children: [
+            for (final p in found)
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: OutlinedButton(
+                  key: ValueKey('suggest-${p.id}'),
+                  onPressed: () => _pickTyped(p),
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: Colors.white,
+                  ),
+                  child: Text(
+                    '${productName(p)} · ${rupees(p.defaultVariant?.sellingPrice ?? p.sellingPrice)}',
+                    style: const TextStyle(fontSize: 16),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _billColumn({bool phone = false}) {
     // While the phone keyboard is open only the box and the bill show.
     final typing = phone && MediaQuery.viewInsetsOf(context).bottom > 0;
@@ -616,6 +666,7 @@ class _BillingScreenState extends State<BillingScreen> {
               ),
           ],
         ),
+        if (_input.text.trim().isNotEmpty) _suggestions(),
         const SizedBox(height: 6),
         Row(
           children: [
@@ -756,17 +807,77 @@ class _BillingScreenState extends State<BillingScreen> {
     );
   }
 
+  /// After a bill is saved: print it again or send it on WhatsApp, until
+  /// the next bill starts.
+  Widget _lastBillCard(SavedBill b) => Padding(
+    padding: const EdgeInsets.all(16),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          t(
+            'Bill ${b.label} saved · ${rupees(b.bill.total)} (${b.mode.label})',
+            'பில் ${b.label} சேமிக்கப்பட்டது · ${rupees(b.bill.total)}',
+          ),
+          textAlign: TextAlign.center,
+          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 12,
+          runSpacing: 10,
+          alignment: WrapAlignment.center,
+          children: [
+            FilledButton.icon(
+              key: const ValueKey('last-bill-whatsapp'),
+              onPressed: () => sendBillOnWhatsApp(
+                context,
+                billText(b, s.shopName, gstMode: s.repo.gstMode),
+                phone: b.bill.customerPhone,
+              ),
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFF1FA855),
+                minimumSize: const Size(0, 52),
+              ),
+              icon: const Icon(Icons.chat),
+              label: Text(t('WhatsApp bill', 'வாட்ஸ்அப் பில்')),
+            ),
+            OutlinedButton.icon(
+              onPressed: () =>
+                  printBillShowingErrors(ScaffoldMessenger.of(context), s, b),
+              style: OutlinedButton.styleFrom(minimumSize: const Size(0, 52)),
+              icon: const Icon(Icons.print),
+              label: Text(t('Print bill', 'அச்சிடு')),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        Text(
+          t(
+            'Speak, scan or type the next item to start a new bill',
+            'அடுத்த பில் தொடங்க பேசுங்கள், ஸ்கேன் செய்யுங்கள் அல்லது தட்டச்சு செய்யுங்கள்',
+          ),
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 15, color: KadaiColors.quiet),
+        ),
+      ],
+    ),
+  );
+
   Widget _lines({bool phone = false}) {
     final lines = s.bill.lines;
     if (lines.isEmpty) {
+      final last = s.lastBill;
       return Center(
-        child: Text(
-          t(
-            'Speak, scan or tap items to start a bill',
-            'பில் தொடங்க பேசுங்கள், ஸ்கேன் செய்யுங்கள் அல்லது பொருளை தொடுங்கள்',
-          ),
-          style: TextStyle(fontSize: 17, color: KadaiColors.quiet),
-        ),
+        child: last != null
+            ? SingleChildScrollView(child: _lastBillCard(last))
+            : Text(
+                t(
+                  'Speak, scan or tap items to start a bill',
+                  'பில் தொடங்க பேசுங்கள், ஸ்கேன் செய்யுங்கள் அல்லது பொருளை தொடுங்கள்',
+                ),
+                style: TextStyle(fontSize: 17, color: KadaiColors.quiet),
+              ),
       );
     }
     return ListView.separated(
