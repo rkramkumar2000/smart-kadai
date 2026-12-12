@@ -7,6 +7,7 @@ import '../core/units.dart';
 import '../purchases/invoice_reader.dart';
 import '../purchases/purchases.dart';
 import 'theme.dart';
+import 'whatsapp.dart';
 
 /// Supplier bills: suppliers and what the shop owes them, recent purchases,
 /// a new purchase typed in, or read from a photo of the bill.
@@ -103,13 +104,14 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
   }
 
   Future<void> _pay(Supplier sup) async {
-    final amt = TextEditingController(text: formatQty(sup.balance));
+    final owes = sup.balance > 0;
+    final amt = TextEditingController(text: owes ? formatQty(sup.balance) : '');
     var mode = 'CASH';
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setLocal) => AlertDialog(
-          title: Text('Pay ${sup.name}'),
+          title: Text('Pay ${sup.name} · பணம் கொடு'),
           content: SizedBox(
             width: 380,
             child: Column(
@@ -117,16 +119,18 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'You owe ${rupees(sup.balance)}',
+                  owes ? 'You owe ${rupees(sup.balance)}' : 'You owe nothing now. Any amount saved here is an advance.',
                   style: const TextStyle(color: KadaiColors.quiet),
                 ),
                 const SizedBox(height: 12),
                 TextField(
+                  key: const ValueKey('pay-amount'),
                   controller: amt,
                   autofocus: true,
                   keyboardType: const TextInputType.numberWithOptions(
                     decimal: true,
                   ),
+                  style: const TextStyle(fontSize: 20),
                   decoration: const InputDecoration(labelText: 'Amount ₹'),
                 ),
                 const SizedBox(height: 12),
@@ -150,6 +154,7 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
               child: const Text('Cancel'),
             ),
             FilledButton(
+              key: const ValueKey('pay-save'),
               onPressed: () => Navigator.pop(context, true),
               child: const Text('Save payment'),
             ),
@@ -160,10 +165,119 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
     final v = double.tryParse(amt.text.trim());
     // The dialog still uses its text boxes while it closes, so they are
     // left for Dart to clean up instead of being disposed here.
-    if (ok != true || v == null || v <= 0) return;
+    if (ok != true) return;
+    if (v == null || v <= 0) {
+      _snack('Type the amount you paid.');
+      return;
+    }
     buy.paySupplier(sup.id, v, mode);
     setState(() {});
-    _snack('Paid ${rupees(v)} to ${sup.name}');
+    if (!mounted) return;
+    final after = _supplier(sup.id) ?? sup;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        duration: const Duration(seconds: 8),
+        content: Text(
+          'Paid ${rupees(v)} to ${sup.name}',
+          style: const TextStyle(fontSize: 15),
+        ),
+        action: SnackBarAction(
+          label: 'WhatsApp',
+          onPressed: () => sendOnWhatsApp(
+            context,
+            _paymentText(after, v, mode),
+            phone: after.phone,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Supplier? _supplier(String id) {
+    for (final x in buy.suppliers()) {
+      if (x.id == id) return x;
+    }
+    return null;
+  }
+
+  String _balanceLine(Supplier sup) {
+    if (sup.balance > 0) return 'Balance to pay: ${rupees(sup.balance)}';
+    if (sup.balance < 0) return 'Advance paid: ${rupees(-sup.balance)}';
+    return 'Balance: ₹0 (all settled)';
+  }
+
+  String _paymentText(Supplier sup, double paid, String mode) {
+    final d = DateTime.now();
+    final date = '${d.day}/${d.month}/${d.year}';
+    return 'Vanakkam ${sup.name},\n'
+        '${s.shopName} paid ${rupees(paid)} by $mode on $date.\n'
+        '${_balanceLine(sup)}\n'
+        'Thank you.';
+  }
+
+  String _balanceText(Supplier sup) =>
+      'Vanakkam ${sup.name},\n'
+      'From ${s.shopName}.\n'
+      '${_balanceLine(sup)}';
+
+  Future<void> _whatsApp(Supplier sup) =>
+      sendBillOnWhatsApp(context, _balanceText(sup), phone: sup.phone);
+
+  /// Tapping a supplier shows the three things the owner can do, instead of
+  /// jumping straight into the edit form.
+  Future<void> _supplierActions(Supplier sup) async {
+    final pick = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              title: Text(
+                sup.name,
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              subtitle: Text(_balanceLine(sup)),
+            ),
+            const Divider(height: 1),
+            ListTile(
+              key: const ValueKey('sup-action-pay'),
+              leading: const Icon(Icons.payments_outlined),
+              title: const Text('Pay · பணம் கொடு'),
+              onTap: () => Navigator.pop(context, 'pay'),
+            ),
+            ListTile(
+              key: const ValueKey('sup-action-whatsapp'),
+              leading: const Icon(
+                Icons.chat_outlined,
+                color: Color(0xFF25D366),
+              ),
+              title: const Text('WhatsApp message · வாட்ஸ்அப்'),
+              onTap: () => Navigator.pop(context, 'wa'),
+            ),
+            ListTile(
+              key: const ValueKey('sup-action-edit'),
+              leading: const Icon(Icons.edit_outlined),
+              title: const Text('Edit details · மாற்று'),
+              onTap: () => Navigator.pop(context, 'edit'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted) return;
+    switch (pick) {
+      case 'pay':
+        await _pay(sup);
+      case 'wa':
+        await _whatsApp(sup);
+      case 'edit':
+        await _editSupplier(sup);
+    }
   }
 
   Future<void> _editSupplier([Supplier? sup]) async {
@@ -206,7 +320,8 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
                     children: [
                       for (final sup in suppliers)
                         ListTile(
-                          onTap: () => _editSupplier(sup),
+                          key: ValueKey('sup-${sup.id}'),
+                          onTap: () => _supplierActions(sup),
                           title: Text(
                             sup.name,
                             style: const TextStyle(
@@ -224,7 +339,9 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Text(
-                                rupees(sup.balance),
+                                sup.balance < 0
+                                    ? 'Adv ${rupees(-sup.balance)}'
+                                    : rupees(sup.balance),
                                 style: TextStyle(
                                   fontSize: 16,
                                   fontWeight: FontWeight.w700,
@@ -233,11 +350,18 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
                                       : KadaiColors.quiet,
                                 ),
                               ),
-                              const SizedBox(width: 8),
+                              IconButton(
+                                key: ValueKey('sup-wa-${sup.id}'),
+                                tooltip: 'WhatsApp',
+                                onPressed: () => _whatsApp(sup),
+                                icon: const Icon(
+                                  Icons.chat_outlined,
+                                  color: Color(0xFF25D366),
+                                ),
+                              ),
                               OutlinedButton(
-                                onPressed: sup.balance > 0
-                                    ? () => _pay(sup)
-                                    : null,
+                                key: ValueKey('sup-pay-${sup.id}'),
+                                onPressed: () => _pay(sup),
                                 child: const Text('Pay'),
                               ),
                             ],
