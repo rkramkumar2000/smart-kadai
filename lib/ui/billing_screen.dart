@@ -9,6 +9,7 @@ import '../billing/gst.dart';
 import '../catalogue/product.dart';
 import '../core/units.dart';
 import '../printing/bill_printer.dart';
+import '../voice/phone_speech_service.dart';
 import '../voice/product_matcher.dart';
 import 'barcode_scan.dart';
 import 'customers_screen.dart';
@@ -728,6 +729,15 @@ class _BillingScreenState extends State<BillingScreen> {
                 ),
               ),
             ),
+            if (s.speech case final PhoneSpeechService phone
+                when phone.micBlocked && s.voiceProblem != null)
+              TextButton(
+                onPressed: phone.openAppSettings,
+                child: Text(
+                  t('Open settings', 'அமைப்புகள்'),
+                  style: const TextStyle(fontSize: 15),
+                ),
+              ),
           ],
         ),
         // What was heard and the "which one?" questions scroll, so they
