@@ -49,6 +49,34 @@ const _letterNames = {
 const _notNumbers = {'a', 'an', 'to', 'too', 'for'};
 final Set<String> _notNumberKeys = {for (final w in _notNumbers) wordKey(w)};
 
+/// Pack words written many ways in shop lists, as one token each, so that
+/// "AVT packet" can pick "AVT PKT" over "AVT 1KG".
+final Map<String, String> packTokens = {
+  for (final w in [
+    'pkt',
+    'pkts',
+    'packet',
+    'packets',
+    'pocket',
+    'pack',
+    'பாக்கெட்',
+  ])
+    wordKey(w): '@packet',
+  for (final w in ['box', 'bx', 'boxes', 'பாக்ஸ்', 'பெட்டி'])
+    wordKey(w): '@box',
+  for (final w in ['bag', 'bags']) wordKey(w): '@bag',
+  for (final w in ['dzn', 'doz', 'dozen', 'டஜன்']) wordKey(w): '@dozen',
+};
+
+/// The pack token for a spoken unit, or null.
+String? packTokenFor(String unitCode) => switch (unitCode) {
+  'PACKET' => '@packet',
+  'BOX' => '@box',
+  'BAG' => '@bag',
+  'DOZEN' => '@dozen',
+  _ => null,
+};
+
 /// `#3` for "3", "three", "த்ரீ" or "மூணு"; null for other words.
 String? numberToken(String key) {
   if (_notNumberKeys.contains(key)) return null;
@@ -95,7 +123,7 @@ CleanName cleanCatalogueName(String name) {
     }
     final key = wordKey(w);
     if (key.isEmpty || rupeeKeys.contains(key)) continue;
-    words.add(numberToken(key) ?? key);
+    words.add(packTokens[key] ?? numberToken(key) ?? key);
   }
   return CleanName(words, prices);
 }

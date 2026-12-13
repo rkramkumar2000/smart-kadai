@@ -28,6 +28,11 @@ SUKKU ATTAI - Rs.5,5ரூ.சுக்கு.அட்டை,,,,PIECE,1,PIECE,4
 PARLE G BISCUT - Rs.3,3ரூ.பார்லேஜி.BISCUT,,,,PIECE,1,PIECE,2.8,2.6,pg3,,,2.7
 7UP 2.25LTR RS.100,2.25லிட்.7UP,,,,PIECE,1,PIECE,95,90,7up225,,,92
 COLGATE 100G RS.73,1௦௦கி.கோல்கட்,,,,PIECE,1,PIECE,70,66,cg100,,,68
+0 TTER 7BITES,5ரூ.சாக்லேட்.BOX(3௦),,,,PIECE,1,PIECE,140,130,7bites,,,135
+VIBUTHI - Rs.3,3ரூ.விபூதி,,,,PIECE,1,PIECE,3,2.5,vib3,,,2.8
+D.S.PODI,டி.எஸ்.பொடி,,,,PIECE,1,PIECE,160,150,dsp,,,155
+BLACK ROSE BOX - Rs.60,12ரூ.ப்ளாக்.ரோஸ்.BOX,,,,PIECE,1,PIECE,44,40,815865000122,,,44
+1 T0 3 NOODLES RS.10,1௦ரூ.1டு3.நூடுல்ஸ்,,,,PIECE,1,PIECE,9,8,n13,,,8.5
 ''';
 
 void main() {
@@ -121,5 +126,22 @@ void main() {
     s.handleSpoken('த்ரீ ரோசஸ் டீ', EntryMethod.voice);
     expect(s.pending, isEmpty);
     expect(s.bill.lines.single.count, 2);
+  });
+
+  test('"7 பைட்" is the 7 Bites chocolate, not 7 of something', () {
+    final v = hear('7 பைட்');
+    expect(v.count, 1);
+    expect(v.candidates.first.product.nameEn, '0 TTER 7BITES');
+  });
+
+  test('one misheard word does not hide the rest', () {
+    final v = hear('மேஜிக் நூடுல்ஸ்');
+    expect(v.candidates.first.product.nameEn, '1 T0 3 NOODLES RS.10');
+    expect(v.needsConfirmation, isTrue);
+  });
+
+  test('a spoken box picks the box', () {
+    final v = hear('பிளாக் ரோஸ் பாக்ஸ்');
+    expect(v.candidates.first.product.nameEn, 'BLACK ROSE BOX - Rs.60');
   });
 }
