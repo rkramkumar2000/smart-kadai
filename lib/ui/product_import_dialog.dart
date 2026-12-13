@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -40,9 +38,7 @@ Future<void> importProductsFlow(BuildContext context, AppState s) async {
   final bytes = await file.readAsBytes();
   List<List<String>> rows;
   try {
-    rows = file.name.toLowerCase().endsWith('.xlsx')
-        ? parseXlsx(bytes)
-        : parseCsv(utf8.decode(bytes, allowMalformed: true));
+    rows = readProductFile(bytes);
   } catch (_) {
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
