@@ -42,6 +42,9 @@ const Map<String, double> _numberWords = {
   'eleven': 11, 'twelve': 12, 'fifteen': 15, 'twenty': 20,
   'twentyfive': 25, 'thirty': 30, 'forty': 40, 'fifty': 50,
   'hundred': 100,
+  // English numbers as speech-to-text writes them in Tamil letters
+  // (த்ரீ, ஃபைவ், சிக்ஸ், நைன் already sound the same as the English).
+  'டூ': 2, 'செவன்': 7, 'எய்ட்': 8,
 };
 
 /// Fractions said before a unit: அரை கிலோ, kaal kilo, half kg.
@@ -211,7 +214,9 @@ class Vocabulary {
   Vocabulary._() {
     _numberWords.forEach((k, v) => numbers[wordKey(k)] = v);
     _fractionWords.forEach((k, v) => fractions[wordKey(k)] = v);
-    _unitWords.forEach((k, v) => units[wordKey(k)] = v);
+    // Earlier words win when two sound the same: பாக்ஸ் (box) and "bags"
+    // share a sound key, and பாக்ஸ் is what a kadai owner says.
+    _unitWords.forEach((k, v) => units.putIfAbsent(wordKey(k), () => v));
     for (final w in _joinWords) {
       joins.add(w == ',' ? ',' : wordKey(w));
     }

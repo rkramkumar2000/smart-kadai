@@ -10,6 +10,8 @@ class SpokenItem {
     this.quantity,
     this.unit,
     this.rupees,
+    this.leadingNumbers = const [],
+    this.trailingQuantity,
   });
 
   /// The words that made up this item, as heard.
@@ -26,6 +28,30 @@ class SpokenItem {
 
   /// "20 ரூபாய் கடலை": the customer wants this many rupees' worth.
   final double? rupees;
+
+  /// Number words said just before the name, as (sound key, value), when
+  /// they gave the quantity with no unit: "த்ரீ ரோசஸ்" gives [("tri", 3)].
+  /// The matcher may decide such a number is part of a brand name
+  /// ("Three Roses", "7 Up") rather than a count.
+  final List<(String, double)> leadingNumbers;
+
+  /// A count said after the name with nothing after it: the 2 of
+  /// "த்ரீ ரோசஸ் ரெண்டு". Used when the leading number turns out to be part
+  /// of the name.
+  final double? trailingQuantity;
+
+  /// A copy with a different name and amounts.
+  SpokenItem copyWith({
+    List<String>? nameWords,
+    double? Function()? quantity,
+    double? Function()? rupees,
+  }) => SpokenItem(
+    text: text,
+    nameWords: nameWords ?? this.nameWords,
+    quantity: quantity == null ? this.quantity : quantity(),
+    unit: unit,
+    rupees: rupees == null ? this.rupees : rupees(),
+  );
 
   @override
   String toString() =>
@@ -51,7 +77,29 @@ class UtteranceParser {
 
     void close() {
       final item = b.build();
-      if (item != null) items.add(item);
+      if (item != null) {
+        items.add(item);
+      } else if (b.quantity != null &&
+          b.unit == null &&
+          b.rupees == null &&
+          items.isNotEmpty &&
+          items.last.leadingNumbers.isNotEmpty &&
+          items.last.trailingQuantity == null) {
+        // "த்ரீ ரோசஸ் ரெண்டு": a lone count after an item whose own number
+        // may be part of its name.
+        final last = items.removeLast();
+        items.add(
+          SpokenItem(
+            text: '${last.text} ${b.raw.join(' ')}',
+            nameWords: last.nameWords,
+            quantity: last.quantity,
+            unit: last.unit,
+            rupees: last.rupees,
+            leadingNumbers: last.leadingNumbers,
+            trailingQuantity: roundQty(b.quantity!),
+          ),
+        );
+      }
       b = _Builder();
     }
 
@@ -96,6 +144,17 @@ class UtteranceParser {
         }
         // "oru kilo" / "250 gram": number followed by a unit stays together.
         // A number after a finished item starts a new one.
+        if (b.quantity != null &&
+            b.words.isEmpty &&
+            b.unit == null &&
+            b.rupees == null) {
+          // "ரெண்டு த்ரீ ரோசஸ்": two numbers in a row. The later one is the
+          // count unless the matcher finds it is part of a brand name.
+          b.quantity = number;
+          if (fraction == null) b.numbers.add((key, number));
+          b.raw.add(word);
+          continue;
+        }
         if (b.quantity != null ||
             (b.rupees != null && b.words.isNotEmpty) ||
             (b.words.isNotEmpty && b.qtyAfterWords)) {
@@ -107,6 +166,7 @@ class UtteranceParser {
         } else {
           b.quantity = b.quantity! * number;
         }
+        if (fraction == null) b.numbers.add((key, number));
         b.raw.add(word);
         continue;
       }
@@ -142,10 +202,13 @@ class _Builder {
   double? rupees;
   bool rupeesNext = false;
   bool qtyAfterWords = false;
+  final List<(String, double)> numbers = [];
 
   SpokenItem? build() {
     if (words.isEmpty) return null;
+    final leading = !qtyAfterWords && unit == null && rupees == null;
     return SpokenItem(
+      leadingNumbers: leading ? List.of(numbers) : const [],
       text: raw.join(' '),
       nameWords: List.of(words),
       quantity: quantity == null ? null : roundQty(quantity!),

@@ -71,9 +71,10 @@ String wordKey(String word) {
   if (w.isEmpty) return w;
   if (RegExp(r'^[0-9.]+$').hasMatch(w)) return w;
   // English "magic e": rice = rais, white = vait, as Tamil speakers say it.
+  // Plurals too: bites = baits, so "7 பைட்" finds "7BITES".
   w = w.replaceAllMapped(
-    RegExp(r'([^aeiou])i([bcdfgklmnpstvz])e$'),
-    (m) => '${m[1]}ai${m[2] == 'c' ? 's' : m[2]}',
+    RegExp(r'([^aeiou])i([bcdfgklmnpstvz])e(s?)$'),
+    (m) => '${m[1]}ai${m[2] == 'c' ? 's' : m[2]}${m[3]}',
   );
   const pairs = [
     ['zh', 'l'], ['nj', 'n'], ['ch', 's'], ['sh', 's'], ['th', 't'], //
@@ -100,10 +101,16 @@ String wordKey(String word) {
   return w;
 }
 
+/// Tamil digits (௧௨௩, and ௦ for zero) as 0-9: shop lists write "1௦௦கி".
+String tamilDigits(String text) => text.replaceAllMapped(
+  RegExp('[௦-௯]'),
+  (m) => '${m[0]!.codeUnitAt(0) - 0x0BE6}',
+);
+
 /// Splits raw text into words, separating digits stuck to letters
 /// ("250g" -> "250 g") and dropping punctuation.
 List<String> splitWords(String text) {
-  final spaced = text
+  final spaced = tamilDigits(text)
       // Units spelled in Tamil letters: "1 கே ஜி" is 1 kg, "எம் எல்" is ml.
       .replaceAll(RegExp(r'கே\s*\.?\s*ஜி\.?'), ' kg ')
       .replaceAll(RegExp(r'எம்\s*\.?\s*எல்\.?'), ' ml ')
@@ -120,6 +127,13 @@ List<String> splitWords(String text) {
 /// Sound key for a whole phrase, words joined by single spaces.
 String phraseKey(String text) =>
     splitWords(text).map(wordKey).where((w) => w.isNotEmpty).join(' ');
+
+/// A word without an English plural "s": bites and பைட், noodles and
+/// நூடுல், roses and ரோஸ் compare as the same word.
+String singular(String key) =>
+    key.length >= 4 && key.endsWith('s') && !key.endsWith('ss')
+    ? key.substring(0, key.length - 1)
+    : key;
 
 /// Vowel shape of a sound key: every run of vowels becomes "a" and doubled
 /// letters count once. Tamil writes the English "o" of onion, orange and oil
