@@ -95,9 +95,51 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
     if (pick == null) return;
     setState(() {
+      s.repo.setSetting('phone_printer', 'bt');
       s.repo.setSetting('bt_printer', pick.address);
       s.repo.setSetting('bt_printer_name', pick.name);
     });
+  }
+
+  /// Phone: use the USB printer plugged in with an OTG cable.
+  Future<void> _pickUsb() async {
+    List<({String name, String id})> list;
+    try {
+      list = await usbPrinters();
+    } on PrinterException catch (e) {
+      _snack(e.message);
+      return;
+    }
+    if (!mounted) return;
+    if (list.isEmpty) {
+      _snack(
+        'No USB printer found. Plug the printer into the phone with an OTG '
+        'cable and switch it on.',
+      );
+      return;
+    }
+    final pick = list.length == 1
+        ? list.first
+        : await showDialog<({String name, String id})>(
+            context: context,
+            builder: (context) => SimpleDialog(
+              title: const Text('USB printer'),
+              children: [
+                for (final d in list)
+                  SimpleDialogOption(
+                    onPressed: () => Navigator.pop(context, d),
+                    child: Text(d.name),
+                  ),
+              ],
+            ),
+          );
+    if (pick == null) return;
+    setState(() {
+      s.repo.setSetting('phone_printer', 'usb');
+      s.repo.setSetting('usb_printer', pick.id);
+      s.repo.setSetting('usb_printer_name', pick.name);
+    });
+    _snack('${pick.name} chosen. Press "Print a test bill" to try it.');
   }
 
   Future<void> _testPrint() async {
@@ -494,7 +536,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           decoration: const InputDecoration(
                             labelText: 'Bill printer',
                             helperText:
-                                'Pick the thermal printer (for example TVS RP 3160) '
+                                'Pick the thermal printer (for example TVS RP 3200 Plus) '
                                 'to print with one touch. "Ask every time" opens '
                                 'the print window.',
                             helperMaxLines: 3,
@@ -535,14 +577,32 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       () => s.repo.setSetting('print_direct', v ? '1' : '0'),
                     ),
                   ),
-                  if (direct && isPhone)
+                  if (direct && isPhone) ...[
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.usb),
+                      title: Text(
+                        s.repo.setting('phone_printer') == 'usb'
+                            ? '${s.repo.setting('usb_printer_name')} (USB cable) ✓'
+                            : 'USB cable printer',
+                      ),
+                      subtitle: const Text(
+                        'For a printer with a USB cable, like TVS RP 3200 Plus. '
+                        'Plug it into the phone with an OTG adapter.',
+                      ),
+                      trailing: OutlinedButton(
+                        onPressed: _pickUsb,
+                        child: const Text('Use USB'),
+                      ),
+                    ),
                     ListTile(
                       contentPadding: EdgeInsets.zero,
                       leading: const Icon(Icons.bluetooth),
                       title: Text(
-                        s.repo.setting('bt_printer_name').isEmpty
-                            ? 'No Bluetooth printer chosen'
-                            : s.repo.setting('bt_printer_name'),
+                        s.repo.setting('phone_printer') == 'usb' ||
+                                s.repo.setting('bt_printer_name').isEmpty
+                            ? 'Bluetooth printer'
+                            : '${s.repo.setting('bt_printer_name')} (Bluetooth) ✓',
                       ),
                       subtitle: const Text(
                         'Pair the printer in the phone\'s Bluetooth settings first.',
@@ -552,6 +612,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         child: const Text('Choose'),
                       ),
                     ),
+                  ],
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     title: const Text('Print every bill when it is saved'),

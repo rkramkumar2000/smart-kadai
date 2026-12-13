@@ -265,11 +265,46 @@ Future<List<({String name, String address})>> pairedBluetoothPrinters() async {
   }
 }
 
-/// Sends [bytes] to the printer: a Windows printer name on the PC, or a
-/// Bluetooth address on a phone.
+/// USB thermal printers plugged into this phone with an OTG cable
+/// (Android), such as the TVS RP 3200 Plus.
+const _usb = MethodChannel('smart_kadai/usb_printer');
+
+/// Target prefix for a USB printer on a phone; the rest is its
+/// vendor:product id.
+const usbTarget = 'usb:';
+
+Future<List<({String name, String id})>> usbPrinters() async {
+  try {
+    final list = await _usb.invokeListMethod<Map<Object?, Object?>>('list');
+    return [
+      for (final m in list ?? const <Map<Object?, Object?>>[])
+        (name: '${m['name']}', id: '${m['id']}'),
+    ];
+  } on PlatformException catch (e) {
+    throw PrinterException(e.message ?? 'USB is not available.');
+  } on MissingPluginException {
+    throw PrinterException('USB printing is not available here.');
+  }
+}
+
+/// Sends [bytes] to the printer: a Windows printer name on the PC, or on
+/// a phone a USB printer ("usb:...") or a Bluetooth address.
 Future<void> sendToPrinter(String target, Uint8List bytes) async {
   if (Platform.isWindows) {
     _windowsRaw(target, bytes);
+    return;
+  }
+  if (target.startsWith(usbTarget)) {
+    try {
+      await _usb.invokeMethod<bool>('print', {
+        'id': target.substring(usbTarget.length),
+        'bytes': bytes,
+      });
+    } on PlatformException catch (e) {
+      throw PrinterException(e.message ?? 'Could not print.');
+    } on MissingPluginException {
+      throw PrinterException('USB printing is not available here.');
+    }
     return;
   }
   try {
@@ -283,8 +318,12 @@ Future<void> sendToPrinter(String target, Uint8List bytes) async {
 
 /// Prints a saved bill in ESC/POS on the printer chosen in Settings.
 Future<void> printBillEscpos(AppState s, SavedBill b) async {
-  final target = s.repo.setting(
-    Platform.isWindows ? 'bill_printer' : 'bt_printer',
+  final target = phonePrinterTarget(
+    windows: Platform.isWindows,
+    pcPrinter: s.repo.setting('bill_printer'),
+    kind: s.repo.setting('phone_printer'),
+    usbId: s.repo.setting('usb_printer'),
+    btAddress: s.repo.setting('bt_printer'),
   );
   if (target.isEmpty) {
     throw PrinterException('Choose the bill printer in Settings first.');
@@ -298,6 +337,21 @@ Future<void> printBillEscpos(AppState s, SavedBill b) async {
     balanceDue: cid == null ? null : s.customers.byId(cid)?.balance,
   );
   await sendToPrinter(target, bytes);
+}
+
+/// Where a direct-printed bill goes: the chosen Windows printer on the
+/// PC; on a phone the USB printer when "USB cable" is chosen, otherwise
+/// the paired Bluetooth printer. Empty when none is chosen.
+String phonePrinterTarget({
+  required bool windows,
+  required String pcPrinter,
+  required String kind,
+  required String usbId,
+  required String btAddress,
+}) {
+  if (windows) return pcPrinter;
+  if (kind == 'usb') return '$usbTarget$usbId';
+  return btAddress;
 }
 
 // ------------------------------------------------- Windows raw print spool
