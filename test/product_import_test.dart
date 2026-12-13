@@ -111,4 +111,61 @@ void main() {
     expect(r.products.single.variants.single.sellingPrice, 245);
     expect(utf8.encode('ok'), isNotEmpty);
   });
+
+  test("the shop's own master sheet imports as it is", () {
+    final r = s.readProductSheet([
+      ['', '', ''],
+      [
+        'S/N', 'Barcode', 'ProductNameTamil', 'ProductName', 'Category', //
+        'WholesalePrice', 'RetailPrice', 'PurchasePrice', 'Supplier',
+      ],
+      [
+        '1', '8909106059214', '10ரூ.ஹமாம்', 'HAMAM -Rs.10', 'food', '9.2', //
+        '9.35', '8.9', 'KK ML',
+      ],
+      [
+        '2', '8901678011416', '10ரூ.மதுரை.பத்தி', 'BATHI MADURAI', 'food', //
+        '90', '90', '85', '',
+      ],
+      [
+        '3', '8901678011386', '10ரூ.மதுரை.பத்தி', 'BATHI MADURAI', 'food', //
+        '90', '90', '85', '',
+      ],
+    ]);
+    expect(r.problems, isEmpty);
+    expect(r.products.map((p) => p.nameEn), [
+      'HAMAM -Rs.10',
+      'BATHI MADURAI',
+      'BATHI MADURAI (2)',
+    ]);
+    final h = r.products.first;
+    expect(h.nameTa, '10ரூ.ஹமாம்');
+    expect(h.stockUnit, Unit.piece);
+    final v = h.variants.single;
+    expect(v.sellingPrice, 9.35);
+    expect(v.wholesalePrice, 9.2);
+    expect(v.purchasePrice, 8.9);
+    expect(v.barcode, '8909106059214');
+    expect(r.products[2].variants.single.barcode, '8901678011386');
+  });
+
+  test('an Excel file picked without ".xlsx" in its name still reads', () {
+    const shared =
+        '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        '<si><t>ProductName</t></si><si><t>RetailPrice</t></si><si><t>Boost</t></si></sst>';
+    const sheet =
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+        '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row>'
+        '<row r="2"><c r="A2" t="s"><v>2</v></c><c r="B2"><v>245</v></c></row>'
+        '</sheetData></worksheet>';
+    final a = Archive()
+      ..addFile(ArchiveFile.string('xl/sharedStrings.xml', shared))
+      ..addFile(ArchiveFile.string('xl/worksheets/sheet1.xml', sheet));
+    final r = s.readProductSheet(readProductFile(ZipEncoder().encode(a)));
+    expect(r.products.single.nameEn, 'Boost');
+    final csv = s.readProductSheet(
+      readProductFile(utf8.encode('﻿ProductName,RetailPrice\r\nHorlicks,250')),
+    );
+    expect(csv.products.single.variants.single.sellingPrice, 250);
+  });
 }

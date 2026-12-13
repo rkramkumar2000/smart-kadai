@@ -105,6 +105,52 @@ List<List<String>> parseCsv(String text) {
   return rows;
 }
 
+/// Reads a product file picked by the owner. Looks at the bytes, not the
+/// name, because on phones the picked file often comes without ".xlsx".
+List<List<String>> readProductFile(List<int> bytes) {
+  final isZip = bytes.length > 3 && bytes[0] == 0x50 && bytes[1] == 0x4B;
+  if (isZip) return parseXlsx(bytes);
+  return parseCsv(utf8.decode(bytes, allowMalformed: true));
+}
+
+/// Other names owners use for our columns, written without spaces, dots or
+/// underscores, in lower case.
+const _headerAliases = {
+  'English name': [
+    'englishname',
+    'productname',
+    'product',
+    'name',
+    'item',
+    'itemname',
+  ],
+  'Tamil name': ['tamilname', 'productnametamil', 'tamil', 'nametamil'],
+  'Selling price': [
+    'sellingprice',
+    'retailprice',
+    'retail',
+    'saleprice',
+    'price',
+    'rate',
+  ],
+  'Purchase price': [
+    'purchaseprice',
+    'purchase',
+    'costprice',
+    'cost',
+    'buyprice',
+  ],
+  'Wholesale price': ['wholesaleprice', 'wholesale'],
+  'Barcode': ['barcode', 'barcodeno', 'ean'],
+  'Stock': ['stock', 'stockqty', 'quantity', 'qty'],
+  'Minimum stock': ['minimumstock', 'minstock'],
+  'GST %': ['gst', 'gstrate', 'gstpercent', 'tax'],
+  'HSN': ['hsn', 'hsncode'],
+};
+
+String _headerKey(String h) =>
+    h.toLowerCase().replaceAll(RegExp(r'[\s._%\-/]'), '');
+
 /// Reads the first sheet of an Excel .xlsx file.
 List<List<String>> parseXlsx(List<int> bytes) {
   final zip = ZipDecoder().decodeBytes(bytes);
@@ -204,13 +250,29 @@ ImportResult buildImport(
   final problems = <String>[];
   if (rows.isEmpty) return ImportResult([], ['The file is empty'], 0);
 
-  // Find columns by header name, so the owner can reorder or drop columns.
-  final header = rows.first.map((h) => h.trim().toLowerCase()).toList();
-  int col(String name) => header.indexOf(name.toLowerCase());
+  // The column names may be below a few empty rows.
+  final start = rows.indexWhere((r) => r.any((c) => c.trim().isNotEmpty));
+  if (start < 0) return ImportResult([], ['The file is empty'], 0);
+  if (start > 0) rows = rows.sublist(start);
+
+  // Find columns by header name, so the owner can reorder or drop columns,
+  // and use names like "ProductName" or "RetailPrice" from their own sheet.
+  final header = rows.first.map(_headerKey).toList();
+  int col(String name) {
+    final i = header.indexOf(_headerKey(name));
+    if (i >= 0) return i;
+    for (final a in _headerAliases[name] ?? const <String>[]) {
+      final j = header.indexOf(a);
+      if (j >= 0) return j;
+    }
+    return -1;
+  }
+
   final idx = {for (final c in importColumns) c: col(c)};
   if (idx['English name']! < 0) {
     return ImportResult([], [
-      'The first row must have the column names. Download the sample sheet '
+      'The first row must have the column names, with one called '
+          '"English name" or "ProductName". Download the sample sheet '
           'and keep its first row.',
     ], 0);
   }
@@ -223,18 +285,37 @@ ImportResult buildImport(
     for (final p in existing) p.nameEn.trim().toLowerCase(): p,
   };
   final order = <String>[];
+  final displayName = <String, String>{};
   final groups = <String, List<(int, List<String>)>>{};
   for (var i = 1; i < rows.length; i++) {
     final r = rows[i];
     if (r.every((c) => c.trim().isEmpty)) continue;
     final name = cell(r, 'English name');
     if (name.isEmpty) {
-      problems.add('Row ${i + 1}: no English name');
+      problems.add('Row ${i + start + 1}: no English name');
       continue;
     }
-    final key = name.toLowerCase();
-    if (!groups.containsKey(key)) order.add(key);
-    groups.putIfAbsent(key, () => []).add((i + 1, r));
+    // Rows with the same name are sizes of one product. When the size is
+    // the same too, they are different items that share a name (flavours,
+    // colours), so each becomes its own product: "Bathi", "Bathi (2)".
+    String sizeKey(List<String> r) {
+      final u = cell(r, 'Size unit').isEmpty
+          ? cell(r, 'Stock unit')
+          : cell(r, 'Size unit');
+      return '${u.toUpperCase()}|${_num(cell(r, 'Size')) ?? 1}';
+    }
+
+    var key = name.toLowerCase();
+    var copy = 1;
+    while (groups[key]?.any((e) => sizeKey(e.$2) == sizeKey(r)) ?? false) {
+      copy++;
+      key = '${name.toLowerCase()} ($copy)';
+    }
+    if (!groups.containsKey(key)) {
+      order.add(key);
+      if (copy > 1) displayName[key] = '$name ($copy)';
+    }
+    groups.putIfAbsent(key, () => []).add((i + start + 1, r));
   }
 
   final out = <Product>[];
@@ -248,7 +329,7 @@ ImportResult buildImport(
         .firstWhere((v) => v.isNotEmpty, orElse: () => '');
 
     final old = byName[key];
-    final nameEn = cell(first, 'English name');
+    final nameEn = displayName[key] ?? cell(first, 'English name');
     final nameTa = firstNonEmpty('Tamil name');
     var tanglish = firstNonEmpty('Tanglish name');
     if (tanglish.isEmpty && nameTa.isNotEmpty) {
@@ -260,7 +341,11 @@ ImportResult buildImport(
     var bad = false;
     for (final (rowNo, r) in g) {
       final unitText = cell(r, 'Size unit');
-      final u = _unit(unitText.isEmpty ? cell(r, 'Stock unit') : unitText);
+      final stockText = cell(r, 'Stock unit');
+      // No unit in the sheet at all: sell by the piece.
+      final u = unitText.isEmpty && stockText.isEmpty
+          ? Unit.piece
+          : _unit(unitText.isEmpty ? stockText : unitText);
       final qty = _num(cell(r, 'Size')) ?? 1;
       final sell = _num(cell(r, 'Selling price'));
       if (u == null) {
