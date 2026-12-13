@@ -100,10 +100,16 @@ String wordKey(String word) {
   return w;
 }
 
+/// Tamil digits (௧௨௩, and ௦ for zero) as 0-9: shop lists write "1௦௦கி".
+String tamilDigits(String text) => text.replaceAllMapped(
+  RegExp('[௦-௯]'),
+  (m) => '${m[0]!.codeUnitAt(0) - 0x0BE6}',
+);
+
 /// Splits raw text into words, separating digits stuck to letters
 /// ("250g" -> "250 g") and dropping punctuation.
 List<String> splitWords(String text) {
-  final spaced = text
+  final spaced = tamilDigits(text)
       // Units spelled in Tamil letters: "1 கே ஜி" is 1 kg, "எம் எல்" is ml.
       .replaceAll(RegExp(r'கே\s*\.?\s*ஜி\.?'), ' kg ')
       .replaceAll(RegExp(r'எம்\s*\.?\s*எல்\.?'), ' ml ')

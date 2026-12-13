@@ -601,13 +601,13 @@ LEFT JOIN devices d ON d.id = s.device_id WHERE s.id = ?''',
       if (!m.needsConfirmation && m.product != null) {
         sure++;
         bill.add(
-          _rupeeLine(m.product!, item, method) ??
+          _rupeeLine(m.product!, m.spoken, method) ??
               BillLine(
                 product: m.product!,
                 variant: m.variant,
                 count: m.count,
                 enteredBy: method,
-                spokenText: item.text,
+                spokenText: m.spoken.text,
               ),
         );
       } else if (item.nameWords.join().length <= 2) {

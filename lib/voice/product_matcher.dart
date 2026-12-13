@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import '../catalogue/product.dart';
 import '../core/units.dart';
+import 'catalogue_name.dart';
 import 'fuzzy.dart';
 import 'phonetic.dart';
 import 'utterance_parser.dart';
@@ -37,7 +38,7 @@ class VoiceMatch {
 
   final SpokenItem spoken;
 
-  /// Best products first, at most 3.
+  /// Best products first, at most 3 (5 when several tie).
   final List<ProductCandidate> candidates;
 
   /// Chosen product, or null when nothing came close.
@@ -66,11 +67,25 @@ class ProductMatcher {
     Map<String, String> learnedAliases = const {},
   }) {
     final byId = {for (final p in products) p.id: p};
+    // The same item entered twice in the shop's list (same name, same
+    // price) would fill the "which one?" card with copies.
+    final seen = <String>{};
     for (final p in products) {
       if (p.status != ProductStatus.active) continue;
+      final price = p.defaultVariant?.sellingPrice ?? p.sellingPrice;
+      final en = cleanCatalogueName(p.nameEn).words.join(' ');
+      if (!seen.add('$en|$price')) continue;
+      final names = <String>{};
       for (final name in [p.nameEn, p.nameTa, p.nameTanglish]) {
-        final words = phraseKey(name).split(' ').where((w) => w.isNotEmpty);
-        if (words.isNotEmpty) _entries.add(_NameEntry(p, words.toList()));
+        final clean = cleanCatalogueName(name);
+        _prices.putIfAbsent(p.id, () => {}).addAll(clean.prices);
+        if (clean.words.isEmpty || !names.add(clean.words.join(' '))) {
+          continue;
+        }
+        _entries.add(_NameEntry(p, clean.words));
+        if (clean.words.any((w) => w.startsWith('#'))) {
+          _numbered.add(p.id);
+        }
       }
     }
     learnedAliases.forEach((phrase, productId) {
@@ -83,6 +98,25 @@ class ProductMatcher {
 
   final List<_NameEntry> _entries = [];
   final Map<String, Product> _learned = {};
+  final Map<String, Set<double>> _prices = {};
+
+  /// Products with a number in their name: "Three Roses", "7 Up".
+  final Set<String> _numbered = {};
+
+  /// Words people add that are often not in the product's name:
+  /// "three roses tea" for "THREE ROSES 250GM".
+  static final Set<String> _generic = {
+    for (final w in [
+      'tea', 'டீ', 'டி', 'soap', 'சோப்', 'சோப்பு', 'oil', 'ஆயில்', //
+      'எண்ணெய்', 'ennai', 'powder', 'பவுடர்', 'தூள்', 'thool', 'shampoo',
+      'ஷாம்பு', 'ஷாம்பூ', 'biscuit', 'பிஸ்கட்', 'paste', 'பேஸ்ட்', 'brand',
+      'company', 'கம்பெனி',
+    ])
+      wordKey(w),
+  };
+
+  /// Close candidates are shown; ones far behind the best are noise.
+  static const showWithin = 0.08;
 
   /// Score at or above which a clear winner is added without asking.
   static const sureScore = 0.88;
@@ -102,7 +136,60 @@ class ProductMatcher {
     _learned[spokenWords.join(' ')] = product;
   }
 
-  List<ProductCandidate> rank(List<String> spokenWords) {
+  /// Best products for [spokenWords], at most [limit].
+  List<ProductCandidate> rank(List<String> spokenWords, {int limit = 3}) {
+    final best = _scoreAll(spokenWords);
+    // "three roses tea": also try without words such as tea and soap that
+    // the shop's list often leaves out of the name.
+    final core = [
+      for (final w in spokenWords)
+        if (!_generic.contains(w)) w,
+    ];
+    if (core.isNotEmpty && core.length < spokenWords.length) {
+      _scoreAll(core).forEach((id, c) {
+        final s = c.score * 0.98;
+        final cur = best[id];
+        if (cur == null || s > cur.score) {
+          best[id] = ProductCandidate(c.product, s);
+        }
+      });
+    }
+    final list = best.values.where((c) => c.score >= minScore).toList()
+      ..sort((a, b) => b.score.compareTo(a.score));
+    if (list.isEmpty) return list;
+    final top = list.first.score;
+    final close = list.where((c) => c.score >= top - showWithin).toList();
+    // Near-ties go to the name that has more of the spoken words:
+    // "three roses tea" puts "3 ROSES TEA" before "THREE ROSES 100GM".
+    final hits = {for (final c in close) c.product.id: _hits(spokenWords, c)};
+    int level(ProductCandidate c) => (c.score * 100).round();
+    close.sort((a, b) {
+      final byScore = level(b).compareTo(level(a));
+      if (byScore != 0) return byScore;
+      final byHits = hits[b.product.id]!.compareTo(hits[a.product.id]!);
+      return byHits != 0 ? byHits : b.score.compareTo(a.score);
+    });
+    return close.take(limit).toList();
+  }
+
+  /// How many spoken words appear in one of the product's names.
+  int _hits(List<String> spoken, ProductCandidate c) {
+    var best = 0;
+    for (final e in _entries) {
+      if (e.product.id != c.product.id) continue;
+      var n = 0;
+      for (final w in spoken) {
+        final o = consonantOutline(w);
+        if (e.words.contains(w) || (o.isNotEmpty && e.outline.contains(o))) {
+          n++;
+        }
+      }
+      best = math.max(best, n);
+    }
+    return best;
+  }
+
+  Map<String, ProductCandidate> _scoreAll(List<String> spokenWords) {
     final best = <String, ProductCandidate>{};
     final learned = _learned[spokenWords.join(' ')];
     final spokenOutline = [for (final w in spokenWords) consonantOutline(w)];
@@ -136,13 +223,63 @@ class ProductMatcher {
         best[learned.id] = ProductCandidate(learned, 1.0);
       }
     }
-    final list = best.values.where((c) => c.score >= minScore).toList()
-      ..sort((a, b) => b.score.compareTo(a.score));
-    return list.take(3).toList();
+    return best;
   }
 
-  VoiceMatch match(SpokenItem item) {
-    final ranked = rank(item.nameWords);
+  /// Reads "த்ரீ ரோசஸ்" as the brand Three Roses rather than 3 of "roses",
+  /// when a product with that number in its name matches clearly better.
+  SpokenItem _absorbNumber(SpokenItem item, List<ProductCandidate> base) {
+    if (item.leadingNumbers.isEmpty || _numbered.isEmpty) return item;
+    final (key, _) = item.leadingNumbers.last;
+    final token = numberToken(key);
+    if (token == null) return item;
+    final words = [token, ...item.nameWords];
+    final alt = rank(words, limit: 1);
+    if (alt.isEmpty) return item;
+    final winner = alt.first;
+    final hasNumber = _entries.any(
+      (e) => e.product.id == winner.product.id && e.words.contains(token),
+    );
+    final baseTop = base.isEmpty ? 0.0 : base.first.score;
+    if (!hasNumber || winner.score < baseTop + 0.02) return item;
+    // "two three roses" = 2; "three roses rendu" = 2; "three roses" = 1.
+    double? qty = item.trailingQuantity;
+    if (qty == null && item.leadingNumbers.length > 1) {
+      qty = item.leadingNumbers
+          .take(item.leadingNumbers.length - 1)
+          .fold<double>(1, (m, n) => m * n.$2);
+    }
+    return item.copyWith(nameWords: words, quantity: () => qty);
+  }
+
+  VoiceMatch match(SpokenItem spoken) {
+    var item = spoken;
+    var ranked = rank(item.nameWords, limit: 10);
+    final absorbed = _absorbNumber(item, ranked);
+    if (!identical(absorbed, item)) {
+      item = absorbed;
+      ranked = rank(item.nameWords, limit: 10);
+    }
+    // "36 ரூபாய் ஹமாம்": the shop's list has HAMAM Rs.10, Rs.36 and Rs.62,
+    // so 36 rupees picks the soap, it is not 36 rupees' worth of it.
+    var priceSure = false;
+    final rs = item.rupees;
+    if (rs != null && ranked.isNotEmpty) {
+      final named = ranked
+          .where((c) => _prices[c.product.id]?.contains(rs) ?? false)
+          .toList();
+      if (named.isNotEmpty) {
+        ranked = [...named, ...ranked.where((c) => !named.contains(c))];
+        priceSure = named.length == 1;
+        item = item.copyWith(rupees: () => null);
+      }
+    }
+    // Up to 5 when they tie (HAMAM Rs.10, Rs.36, Rs.62...), else 3.
+    if (ranked.isNotEmpty) {
+      final top = ranked.first.score;
+      final ties = ranked.where((c) => c.score >= top - 0.02).length;
+      ranked = ranked.take(ties > 3 ? math.min(ties, 5) : 3).toList();
+    }
     if (ranked.isEmpty) {
       return VoiceMatch(
         spoken: item,
@@ -155,7 +292,8 @@ class ProductMatcher {
     }
     final top = ranked.first;
     final second = ranked.length > 1 ? ranked[1].score : 0.0;
-    final sure = top.score >= sureScore && top.score - second >= sureGap;
+    final sure =
+        top.score >= sureScore && (priceSure || top.score - second >= sureGap);
     final pick = pickVariant(top.product, item.quantity, item.unit);
     return VoiceMatch(
       spoken: item,
