@@ -740,72 +740,92 @@ class _BillingScreenState extends State<BillingScreen> {
               ),
           ],
         ),
-        // What was heard and the "which one?" questions scroll, so they
-        // never push the bill off a small phone screen.
-        if (s.heard.isNotEmpty || s.pending.isNotEmpty)
-          Flexible(
-            flex: 3,
-            child: SingleChildScrollView(
-              child: Column(
+        // The bill and what sits just above it share the space left after
+        // the search box and the totals, so nothing ever overflows.
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, box) {
+              final room = box.maxHeight;
+              return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (s.heard.isNotEmpty) ...[
-                    const SizedBox(height: 12),
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 12,
-                        ),
-                        child: Row(
+                  // What was heard and the "which one?" questions take only the room
+                  // they need, up to a cap, and scroll beyond it. They never take
+                  // space from the bill, which gets all the rest of the screen.
+                  if (s.heard.isNotEmpty || s.pending.isNotEmpty)
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxHeight: room * (s.pending.isNotEmpty ? 0.55 : 0.3),
+                      ),
+                      child: SingleChildScrollView(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            const Icon(
-                              Icons.graphic_eq,
-                              color: KadaiColors.green,
-                            ),
-                            const SizedBox(width: 10),
-                            Text(
-                              t('Heard: ', 'கேட்டது: '),
-                              style: const TextStyle(
-                                color: KadaiColors.quiet,
-                                fontSize: 16,
+                            if (s.heard.isNotEmpty) ...[
+                              SizedBox(height: phone ? 6 : 12),
+                              Card(
+                                child: Padding(
+                                  padding: EdgeInsets.symmetric(
+                                    horizontal: phone ? 12 : 16,
+                                    vertical: phone ? 8 : 12,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      const Icon(
+                                        Icons.graphic_eq,
+                                        color: KadaiColors.green,
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Text(
+                                        t('Heard: ', 'கேட்டது: '),
+                                        style: const TextStyle(
+                                          color: KadaiColors.quiet,
+                                          fontSize: 16,
+                                        ),
+                                      ),
+                                      Expanded(
+                                        child: Text(
+                                          '"${s.heard}"',
+                                          maxLines: phone ? 2 : null,
+                                          overflow: phone
+                                              ? TextOverflow.ellipsis
+                                              : null,
+                                          style: const TextStyle(fontSize: 16),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
                               ),
-                            ),
-                            Expanded(
-                              child: Text(
-                                '"${s.heard}"',
-                                style: const TextStyle(fontSize: 16),
+                            ],
+                            for (final m in s.pending) ...[
+                              const SizedBox(height: 12),
+                              _ConfirmCard(
+                                match: m,
+                                products: s.activeProducts,
+                                onPick: (p) {
+                                  s.confirm(m, p);
+                                  _refocus();
+                                },
+                                onSkip: () => s.dismiss(m),
                               ),
-                            ),
+                            ],
                           ],
                         ),
                       ),
                     ),
+                  if (phone && !typing && s.pending.isEmpty) ...[
+                    const SizedBox(height: 8),
+                    _quickStrip(),
                   ],
-                  for (final m in s.pending) ...[
-                    const SizedBox(height: 12),
-                    _ConfirmCard(
-                      match: m,
-                      products: s.activeProducts,
-                      onPick: (p) {
-                        s.confirm(m, p);
-                        _refocus();
-                      },
-                      onSkip: () => s.dismiss(m),
-                    ),
-                  ],
+                  SizedBox(height: phone ? 8 : 12),
+                  Expanded(
+                    child: Card(child: _lines(phone: phone)),
+                  ),
                 ],
-              ),
-            ),
+              );
+            },
           ),
-        if (phone && !typing && s.pending.isEmpty) ...[
-          const SizedBox(height: 8),
-          _quickStrip(),
-        ],
-        SizedBox(height: phone ? 8 : 12),
-        Expanded(
-          flex: 2,
-          child: Card(child: _lines(phone: phone)),
         ),
         if (!typing) ...[
           SizedBox(height: phone ? 6 : 10),
@@ -1082,7 +1102,7 @@ class _BillingScreenState extends State<BillingScreen> {
 
   /// One bill line on a phone: name and size above, buttons below.
   Widget _phoneLine(int i, BillLine l, double step) => Padding(
-    padding: const EdgeInsets.fromLTRB(12, 8, 4, 6),
+    padding: const EdgeInsets.fromLTRB(12, 6, 4, 4),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1115,6 +1135,7 @@ class _BillingScreenState extends State<BillingScreen> {
           children: [
             Expanded(child: _variantPicker(i, l)),
             IconButton.outlined(
+              visualDensity: VisualDensity.compact,
               tooltip: t('Less', 'குறை'),
               onPressed: () => s.setCount(i, roundQty(l.count - step)),
               icon: const Icon(Icons.remove),
@@ -1131,6 +1152,7 @@ class _BillingScreenState extends State<BillingScreen> {
               ),
             ),
             IconButton.outlined(
+              visualDensity: VisualDensity.compact,
               tooltip: t('More', 'கூட்டு'),
               onPressed: () => s.setCount(i, roundQty(l.count + step)),
               icon: const Icon(Icons.add),
@@ -1162,39 +1184,62 @@ class _BillingScreenState extends State<BillingScreen> {
     );
   }
 
-  /// Total with big pay buttons below it, for a phone.
+  /// Total with big pay buttons below it, for a phone. Kept short so the
+  /// bill above it gets as much of the screen as possible.
   Widget _phoneTotalBar() {
     final count = s.bill.lines.length;
     final off = count == 0;
+    Widget label(String text) => FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Text(text, maxLines: 1, softWrap: false),
+    );
+    final pad = const EdgeInsets.symmetric(horizontal: 6);
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.fromLTRB(12, 6, 10, 10),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Expanded(
-                  child: Text(
-                    t('$count items · மொத்தம்', '$count பொருள் · மொத்தம்'),
-                    style: const TextStyle(
-                      fontSize: 14,
-                      color: KadaiColors.quiet,
-                    ),
+                  child: Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          t('$count items', '$count பொருள்'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            color: KadaiColors.quiet,
+                          ),
+                        ),
+                      ),
+                      if (!off || s.pending.isNotEmpty)
+                        TextButton(
+                          onPressed: s.clearBill,
+                          style: TextButton.styleFrom(
+                            foregroundColor: KadaiColors.danger,
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                          ),
+                          child: Text(t('Clear', 'அழி')),
+                        ),
+                    ],
                   ),
                 ),
                 Text(
                   rupees(s.bill.total),
                   style: const TextStyle(
-                    fontSize: 34,
+                    fontSize: 28,
                     fontWeight: FontWeight.w800,
                     height: 1.1,
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 6),
             Row(
               children: [
                 Expanded(
@@ -1202,9 +1247,10 @@ class _BillingScreenState extends State<BillingScreen> {
                   child: FilledButton(
                     onPressed: off ? null : () => _pay(PaymentMode.cash),
                     style: FilledButton.styleFrom(
-                      minimumSize: const Size(0, 56),
+                      minimumSize: const Size(0, 46),
+                      padding: pad,
                     ),
-                    child: Text(bi('Cash · பணம்')),
+                    child: label(bi('Cash · பணம்')),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -1213,9 +1259,10 @@ class _BillingScreenState extends State<BillingScreen> {
                   child: OutlinedButton(
                     onPressed: off ? null : () => _pay(PaymentMode.upi),
                     style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(0, 56),
+                      minimumSize: const Size(0, 46),
+                      padding: pad,
                     ),
-                    child: const Text('UPI'),
+                    child: label('UPI'),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -1224,21 +1271,14 @@ class _BillingScreenState extends State<BillingScreen> {
                   child: OutlinedButton(
                     onPressed: off ? null : () => _pay(PaymentMode.credit),
                     style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(0, 56),
+                      minimumSize: const Size(0, 46),
+                      padding: pad,
                     ),
-                    child: Text(t('Credit', 'கடன்')),
+                    child: label(t('Credit', 'கடன்')),
                   ),
                 ),
               ],
             ),
-            if (!off || s.pending.isNotEmpty)
-              TextButton(
-                onPressed: s.clearBill,
-                style: TextButton.styleFrom(
-                  foregroundColor: KadaiColors.danger,
-                ),
-                child: Text(t('Clear bill', 'பில் அழி')),
-              ),
           ],
         ),
       ),
