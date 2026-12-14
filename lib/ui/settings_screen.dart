@@ -519,6 +519,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                     ],
                   ),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: Wrap(
+                      spacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        const Text('Item names on bill:'),
+                        for (final n in BillNames.values)
+                          ChoiceChip(
+                            label: Text(n.label),
+                            selected:
+                                BillNames.fromCode(
+                                  s.repo.setting('bill_names'),
+                                ) ==
+                                n,
+                            onSelected: (_) => setState(
+                              () => s.repo.setSetting('bill_names', n.code),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
                   FutureBuilder<List<Printer>>(
                     future: _printers,
                     builder: (context, snap) {

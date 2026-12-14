@@ -25,6 +25,8 @@ int rollDots(BillPaper paper) => paper == BillPaper.roll58 ? 384 : 576;
 String _money(double v) =>
     '₹${v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(2)}';
 
+const _windowsFonts = ['Segoe UI', 'Nirmala UI', 'Latha', 'Arial Unicode MS'];
+
 /// Draws the bill [dots] wide, black on white, with Tamil and English names.
 Future<ui.Image> drawBill(
   SavedBill b,
@@ -38,6 +40,9 @@ Future<ui.Image> drawBill(
   final k = dots >= 576 ? dots / 576 : (dots / 576) * 1.2;
   final pad = 4 * k;
   final width = dots - 2 * pad;
+  // Windows: Segoe UI for English, Nirmala UI (or the older Latha) for
+  // Tamil. Phones pick their own Tamil font.
+  fonts ??= Platform.isWindows ? _windowsFonts : null;
   final recorder = ui.PictureRecorder();
   final canvas = Canvas(recorder);
   canvas.drawRect(
@@ -131,8 +136,10 @@ Future<ui.Image> drawBill(
   }
   rule();
   for (final l in b.bill.lines) {
-    final ta = l.product.nameTa.isEmpty ? '' : ' ${l.product.nameTa}';
-    line('${l.product.nameEn}$ta ${l.unitLabel}', 24);
+    line(
+      '${shop.names.pick(l.product.nameEn, l.product.nameTa)} ${l.unitLabel}',
+      24,
+    );
     if (tax) {
       line(
         '   ${l.product.hsn.isEmpty ? '' : 'HSN ${l.product.hsn} · '}GST ${formatQty(l.gstRate)}%',

@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart'
     show ScaffoldMessengerState, SnackBar, Text, TextStyle;
@@ -32,6 +33,30 @@ enum BillPaper {
   };
 }
 
+/// Which product names the printed bill shows.
+enum BillNames {
+  both('both', 'Tamil + English'),
+  tamil('ta', 'Tamil · தமிழ்'),
+  english('en', 'English');
+
+  const BillNames(this.code, this.label);
+  final String code;
+  final String label;
+
+  static BillNames fromCode(String c) =>
+      values.firstWhere((n) => n.code == c, orElse: () => BillNames.both);
+
+  /// The name to print for a product.
+  String pick(String en, String ta) {
+    if (ta.trim().isEmpty) return en;
+    return switch (this) {
+      BillNames.both => '$en $ta',
+      BillNames.tamil => ta,
+      BillNames.english => en,
+    };
+  }
+}
+
 /// Shop details printed at the top of every bill.
 class ShopHeader {
   ShopHeader({
@@ -42,6 +67,7 @@ class ShopHeader {
     this.footer = 'Thank you. Visit again!',
     this.upiId = '',
     this.gstMode = GstMode.off,
+    this.names = BillNames.both,
   });
 
   final String name;
@@ -56,6 +82,9 @@ class ShopHeader {
   /// Regular GST prints tax invoices when asked; composition prints its
   /// line on every bill.
   final GstMode gstMode;
+
+  /// Product names on the bill: Tamil, English or both.
+  final BillNames names;
 
   /// This bill prints as a GST tax invoice.
   bool taxInvoice(SavedBill b) => gstMode == GstMode.regular && b.bill.gstBill;
@@ -265,6 +294,60 @@ Future<Uint8List> buildBillPdf(
   return doc.save();
 }
 
+/// Builds the bill for a thermal roll as a PDF that holds a picture of the
+/// bill, drawn with the PC's or phone's own fonts. Printer drivers then
+/// print Tamil names correctly, which they do not do with PDF text.
+/// A long bill is split across pages when the driver's paper has a fixed
+/// length.
+Future<Uint8List> buildBillPicturePdf(
+  SavedBill b,
+  ShopHeader shop,
+  BillPaper paper, {
+  double? balanceDue,
+  PdfPageFormat? printer,
+}) async {
+  final roll = paper == BillPaper.a5 ? BillPaper.roll80 : paper;
+  final img = await drawBill(b, shop, rollDots(roll), balanceDue: balanceDue);
+  final data = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
+  final rgba = data!.buffer.asUint8List();
+  final (format, margin) = billPage(roll, printer);
+  final inner = format.width - margin.horizontal;
+  final scale = inner / img.width; // points per dot
+  var rowsPerPage = img.height;
+  if (format.height.isFinite) {
+    final usable = format.height - margin.vertical;
+    rowsPerPage = (usable / scale).floor().clamp(1, img.height);
+  }
+  final doc = pw.Document();
+  for (var top = 0; top < img.height; top += rowsPerPage) {
+    final rows = (img.height - top).clamp(0, rowsPerPage);
+    final slice = Uint8List.sublistView(
+      rgba,
+      top * img.width * 4,
+      (top + rows) * img.width * 4,
+    );
+    final page = format.height.isFinite
+        ? format
+        : PdfPageFormat(format.width, rows * scale + margin.vertical);
+    doc.addPage(
+      pw.Page(
+        pageFormat: page,
+        margin: margin,
+        build: (_) => pw.Align(
+          alignment: pw.Alignment.topLeft,
+          child: pw.Image(
+            pw.RawImage(bytes: slice, width: img.width, height: rows),
+            width: inner,
+            height: rows * scale,
+            dpi: 203,
+          ),
+        ),
+      ),
+    );
+  }
+  return doc.save();
+}
+
 /// Page size and margins for the bill.
 ///
 /// Thermal printers print only the middle of the roll: 72 mm of an 80 mm
@@ -366,13 +449,30 @@ Future<bool> _print(AppState s, SavedBill b, Printer? printer) {
           297 * PdfPageFormat.mm,
         )
       : paper.format;
-  Future<Uint8List> layout(PdfPageFormat f) => buildBillPdf(
-    b,
-    shopHeader(s),
-    paper,
-    balanceDue: due,
-    printer: roll ? f : null,
-  );
+  Future<Uint8List> layout(PdfPageFormat f) async {
+    if (roll) {
+      try {
+        // A picture of the bill, so Tamil names print.
+        return await buildBillPicturePdf(
+          b,
+          shopHeader(s),
+          paper,
+          balanceDue: due,
+          printer: f,
+        );
+      } on Object {
+        // Fall back to the English text bill below.
+      }
+    }
+    return buildBillPdf(
+      b,
+      shopHeader(s),
+      paper,
+      balanceDue: due,
+      printer: roll ? f : null,
+    );
+  }
+
   if (printer != null) {
     return Future.value(
       Printing.directPrintPdf(
@@ -401,6 +501,7 @@ ShopHeader shopHeader(AppState s) => ShopHeader(
   footer: s.repo.setting('bill_footer', 'Thank you. Visit again!'),
   upiId: s.repo.setting('upi_id'),
   gstMode: s.repo.gstMode,
+  names: BillNames.fromCode(s.repo.setting('bill_names')),
 );
 
 /// Printer fonts have only English letters; other letters become "?".
