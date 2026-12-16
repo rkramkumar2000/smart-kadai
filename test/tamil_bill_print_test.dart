@@ -114,6 +114,32 @@ void main() {
     );
   });
 
+  test('WhatsApp bill: no "1 PIECE", qty x price = total', () {
+    final p = _soap();
+    final b = Bill()
+      ..add(
+        BillLine(
+          product: p,
+          variant: p.defaultVariant,
+          count: 2,
+          enteredBy: EntryMethod.tap,
+        ),
+      );
+    final t = billText(
+      SavedBill(
+        number: 1,
+        bill: b,
+        mode: PaymentMode.cash,
+        at: DateTime(2026),
+        cashier: '',
+      ),
+      'Saravana store',
+      names: BillNames.tamil,
+    );
+    expect(t, contains('ஹமாம்: 2 x ₹40 = ₹80'));
+    expect(t, isNot(contains('PIECE')));
+  });
+
   test('item names: Tamil, English or both', () {
     expect(BillNames.fromCode('').pick('Groundnut', 'கடலை'), 'Groundnut கடலை');
     expect(BillNames.fromCode('ta').pick('Groundnut', 'கடலை'), 'கடலை');

@@ -180,7 +180,12 @@ class _BillingScreenState extends State<BillingScreen> {
                 messenger.hideCurrentSnackBar();
                 sendBillOnWhatsApp(
                   context,
-                  billText(saved, s.shopName, gstMode: s.repo.gstMode),
+                  billText(
+                    saved,
+                    s.shopName,
+                    gstMode: s.repo.gstMode,
+                    names: BillNames.fromCode(s.repo.setting('bill_names')),
+                  ),
                   phone: saved.bill.customerPhone,
                 );
               },
@@ -862,7 +867,12 @@ class _BillingScreenState extends State<BillingScreen> {
               key: const ValueKey('last-bill-whatsapp'),
               onPressed: () => sendBillOnWhatsApp(
                 context,
-                billText(b, s.shopName, gstMode: s.repo.gstMode),
+                billText(
+                  b,
+                  s.shopName,
+                  gstMode: s.repo.gstMode,
+                  names: BillNames.fromCode(s.repo.setting('bill_names')),
+                ),
                 phone: b.bill.customerPhone,
               ),
               style: FilledButton.styleFrom(

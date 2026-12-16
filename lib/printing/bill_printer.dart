@@ -508,7 +508,12 @@ ShopHeader shopHeader(AppState s) => ShopHeader(
 String _latin(String t) => t.replaceAll(RegExp(r'[^\x20-\x7E]'), '?');
 
 /// The bill as a WhatsApp message, in English and Tamil.
-String billText(SavedBill b, String shopName, {GstMode gstMode = GstMode.off}) {
+String billText(
+  SavedBill b,
+  String shopName, {
+  GstMode gstMode = GstMode.off,
+  BillNames names = BillNames.both,
+}) {
   String money(double v) => v == v.roundToDouble()
       ? '₹${v.toStringAsFixed(0)}'
       : '₹${v.toStringAsFixed(2)}';
@@ -520,9 +525,7 @@ String billText(SavedBill b, String shopName, {GstMode gstMode = GstMode.off}) {
     )
     ..writeln();
   for (final l in b.bill.lines) {
-    out.writeln(
-      '${l.product.nameEn} (${l.product.nameTa}) ${l.unitLabel} ${l.quantityLabel} = ${money(l.total)}',
-    );
+    out.writeln('${billItemName(l, names)}: ${billQty(l)} = ${money(l.total)}');
   }
   out.writeln();
   if (b.bill.discount > 0) {
