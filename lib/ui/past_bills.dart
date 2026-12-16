@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../app_state.dart';
 import '../data/shop_repository.dart';
 import '../printing/bill_printer.dart';
+import '../printing/escpos.dart';
 import 'theme.dart';
 import 'whatsapp.dart';
 
@@ -60,7 +61,7 @@ class _PastBillsState extends State<_PastBills> {
                       children: [
                         Expanded(
                           child: Text(
-                            '${l.product.nameEn} ${l.unitLabel} ${l.quantityLabel}',
+                            '${billItemName(l, BillNames.fromCode(s.repo.setting('bill_names')))}  ${billQty(l)}',
                             style: const TextStyle(fontSize: 16),
                           ),
                         ),
@@ -100,7 +101,12 @@ class _PastBillsState extends State<_PastBills> {
             TextButton(
               onPressed: () => sendBillOnWhatsApp(
                 context,
-                billText(saved, s.shopName, gstMode: s.repo.gstMode),
+                billText(
+                  saved,
+                  s.shopName,
+                  gstMode: s.repo.gstMode,
+                  names: BillNames.fromCode(s.repo.setting('bill_names')),
+                ),
                 phone: saved.bill.customerPhone,
               ),
               child: Text(t('WhatsApp', 'வாட்ஸ்அப்')),

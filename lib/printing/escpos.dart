@@ -25,6 +25,8 @@ int rollDots(BillPaper paper) => paper == BillPaper.roll58 ? 384 : 576;
 String _money(double v) =>
     '₹${v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(2)}';
 
+const _windowsFonts = ['Segoe UI', 'Nirmala UI', 'Latha', 'Arial Unicode MS'];
+
 /// Draws the bill [dots] wide, black on white, with Tamil and English names.
 Future<ui.Image> drawBill(
   SavedBill b,
@@ -38,6 +40,9 @@ Future<ui.Image> drawBill(
   final k = dots >= 576 ? dots / 576 : (dots / 576) * 1.2;
   final pad = 4 * k;
   final width = dots - 2 * pad;
+  // Windows: Segoe UI for English, Nirmala UI (or the older Latha) for
+  // Tamil. Phones pick their own Tamil font.
+  fonts ??= Platform.isWindows ? _windowsFonts : null;
   final recorder = ui.PictureRecorder();
   final canvas = Canvas(recorder);
   canvas.drawRect(
@@ -83,14 +88,21 @@ Future<ui.Image> drawBill(
     y += tp.height;
   }
 
-  /// Left text and right text on one row; the left side wraps.
+  /// [s] laid out on one line at its natural width.
+  TextPainter measure(String s, double size, {bool bold = false}) {
+    final tp = text(s, size, bold: bold, max: width * 4);
+    return TextPainter(text: tp.text, textDirection: TextDirection.ltr)
+      ..layout();
+  }
+
+  /// Left text and right text on one row, both from the top of the row;
+  /// the left side wraps.
   void row(String left, String right, double size, {bool bold = false}) {
-    final r = text(right, size, bold: bold, max: null)..layout();
-    final rw = r.width;
-    final l = text(left, size, bold: bold, max: width - rw - 10 * k);
+    final r = measure(right, size, bold: bold);
+    final l = text(left, size, bold: bold, max: width - r.width - 10 * k);
     l.paint(canvas, Offset(pad, y));
-    r.paint(canvas, Offset(pad + width - rw, y + l.height - r.height));
-    y += l.height;
+    r.paint(canvas, Offset(pad + width - r.width, y));
+    y += l.height > r.height ? l.height : r.height;
   }
 
   void rule() {
@@ -130,20 +142,36 @@ Future<ui.Image> drawBill(
     line('Customer GSTIN: ${b.bill.customerGstin}', 22);
   }
   rule();
-  for (final l in b.bill.lines) {
-    final ta = l.product.nameTa.isEmpty ? '' : ' ${l.product.nameTa}';
-    line('${l.product.nameEn}$ta ${l.unitLabel}', 24);
+  // One row per item: name, then "2 x ₹40", then the line total, in
+  // columns so every total sits beside its own item.
+  final qtys = [for (final l in b.bill.lines) billQty(l)];
+  final totals = [for (final l in b.bill.lines) _money(l.total)];
+  double widest(List<String> list) => list.fold(
+    0.0,
+    (m, t) => measure(t, 24).width > m ? measure(t, 24).width : m,
+  );
+  final qw = widest(qtys), tw = widest(totals);
+  final gap = 14 * k;
+  for (var i = 0; i < b.bill.lines.length; i++) {
+    final l = b.bill.lines[i];
+    final n = text(
+      billItemName(l, shop.names),
+      24,
+      max: width - qw - tw - 2 * gap,
+    );
+    final q = measure(qtys[i], 24);
+    final t = measure(totals[i], 24);
+    n.paint(canvas, Offset(pad, y));
+    q.paint(canvas, Offset(pad + width - tw - gap - q.width, y));
+    t.paint(canvas, Offset(pad + width - t.width, y));
+    y += n.height > q.height ? n.height : q.height;
     if (tax) {
       line(
         '   ${l.product.hsn.isEmpty ? '' : 'HSN ${l.product.hsn} · '}GST ${formatQty(l.gstRate)}%',
         20,
       );
     }
-    final qty = l.variant == null
-        ? l.product.stockUnit.format(l.count)
-        : formatQty(l.count);
-    row('   $qty x ${_money(l.unitPrice)}', _money(l.total), 24);
-    y += 3 * k;
+    y += 4 * k;
   }
   rule();
   if (b.bill.discount > 0) {
@@ -191,6 +219,24 @@ Future<ui.Image> drawBill(
   y += 10 * k;
   final picture = recorder.endRecording();
   return picture.toImage(dots, y.ceil());
+}
+
+/// The item's name on the bill. A size is added only when the product is
+/// sold in more than one size (500 GRAM, 1 KG), never "1 PIECE".
+String billItemName(BillLine l, BillNames names) {
+  final name = names.pick(l.product.nameEn, l.product.nameTa);
+  final v = l.variant;
+  if (v == null || l.product.variants.length < 2) return name;
+  final size = v.label;
+  if (size == '1 PIECE') return name;
+  return '$name $size';
+}
+
+/// "2 x ₹40" for counted items, "0.75 KG x ₹120" for weighed ones.
+String billQty(BillLine l) {
+  final loose = l.variant == null && l.product.stockUnit != Unit.piece;
+  final qty = loose ? l.product.stockUnit.format(l.count) : formatQty(l.count);
+  return '$qty x ${_money(l.unitPrice)}';
 }
 
 /// ESC/POS bytes for a picture: reset, the picture in bands, feed and cut.
@@ -265,11 +311,46 @@ Future<List<({String name, String address})>> pairedBluetoothPrinters() async {
   }
 }
 
-/// Sends [bytes] to the printer: a Windows printer name on the PC, or a
-/// Bluetooth address on a phone.
+/// USB thermal printers plugged into this phone with an OTG cable
+/// (Android), such as the TVS RP 3200 Plus.
+const _usb = MethodChannel('smart_kadai/usb_printer');
+
+/// Target prefix for a USB printer on a phone; the rest is its
+/// vendor:product id.
+const usbTarget = 'usb:';
+
+Future<List<({String name, String id})>> usbPrinters() async {
+  try {
+    final list = await _usb.invokeListMethod<Map<Object?, Object?>>('list');
+    return [
+      for (final m in list ?? const <Map<Object?, Object?>>[])
+        (name: '${m['name']}', id: '${m['id']}'),
+    ];
+  } on PlatformException catch (e) {
+    throw PrinterException(e.message ?? 'USB is not available.');
+  } on MissingPluginException {
+    throw PrinterException('USB printing is not available here.');
+  }
+}
+
+/// Sends [bytes] to the printer: a Windows printer name on the PC, or on
+/// a phone a USB printer ("usb:...") or a Bluetooth address.
 Future<void> sendToPrinter(String target, Uint8List bytes) async {
   if (Platform.isWindows) {
     _windowsRaw(target, bytes);
+    return;
+  }
+  if (target.startsWith(usbTarget)) {
+    try {
+      await _usb.invokeMethod<bool>('print', {
+        'id': target.substring(usbTarget.length),
+        'bytes': bytes,
+      });
+    } on PlatformException catch (e) {
+      throw PrinterException(e.message ?? 'Could not print.');
+    } on MissingPluginException {
+      throw PrinterException('USB printing is not available here.');
+    }
     return;
   }
   try {
@@ -283,8 +364,12 @@ Future<void> sendToPrinter(String target, Uint8List bytes) async {
 
 /// Prints a saved bill in ESC/POS on the printer chosen in Settings.
 Future<void> printBillEscpos(AppState s, SavedBill b) async {
-  final target = s.repo.setting(
-    Platform.isWindows ? 'bill_printer' : 'bt_printer',
+  final target = phonePrinterTarget(
+    windows: Platform.isWindows,
+    pcPrinter: s.repo.setting('bill_printer'),
+    kind: s.repo.setting('phone_printer'),
+    usbId: s.repo.setting('usb_printer'),
+    btAddress: s.repo.setting('bt_printer'),
   );
   if (target.isEmpty) {
     throw PrinterException('Choose the bill printer in Settings first.');
@@ -298,6 +383,21 @@ Future<void> printBillEscpos(AppState s, SavedBill b) async {
     balanceDue: cid == null ? null : s.customers.byId(cid)?.balance,
   );
   await sendToPrinter(target, bytes);
+}
+
+/// Where a direct-printed bill goes: the chosen Windows printer on the
+/// PC; on a phone the USB printer when "USB cable" is chosen, otherwise
+/// the paired Bluetooth printer. Empty when none is chosen.
+String phonePrinterTarget({
+  required bool windows,
+  required String pcPrinter,
+  required String kind,
+  required String usbId,
+  required String btAddress,
+}) {
+  if (windows) return pcPrinter;
+  if (kind == 'usb') return '$usbTarget$usbId';
+  return btAddress;
 }
 
 // ------------------------------------------------- Windows raw print spool
