@@ -170,7 +170,7 @@ Future<Uint8List> buildBillPdf(
         child: pw.Column(
           crossAxisAlignment: pw.CrossAxisAlignment.stretch,
           children: [
-            pw.Text('${l.product.nameEn} ${l.unitLabel}', style: body),
+            pw.Text(billItemName(l, BillNames.english), style: body),
             if (tax)
               pw.Text(
                 '  ${l.product.hsn.isEmpty ? '' : 'HSN ${l.product.hsn} - '}GST ${formatQty(l.gstRate)}%',

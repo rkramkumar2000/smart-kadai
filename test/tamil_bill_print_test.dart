@@ -42,7 +42,78 @@ SavedBill _bill(int lines) {
 int _pages(List<int> pdf) =>
     RegExp(r'/Type\s*/Page\b').allMatches(String.fromCharCodes(pdf)).length;
 
+Product _soap({int sizes = 1, Unit unit = Unit.piece}) => Product(
+  id: 's',
+  code: 'S',
+  nameEn: 'Hamam',
+  nameTa: 'ஹமாம்',
+  nameTanglish: 'hamam',
+  stockUnit: unit,
+  sellingPrice: 40,
+  createdAt: DateTime(2026),
+  updatedAt: DateTime(2026),
+  variants: [
+    ProductVariant(
+      id: 'v1',
+      productId: 's',
+      unit: Unit.piece,
+      quantity: 1,
+      stockFactor: 1,
+      sellingPrice: 40,
+      isDefault: true,
+    ),
+    if (sizes > 1)
+      ProductVariant(
+        id: 'v2',
+        productId: 's',
+        unit: Unit.box,
+        quantity: 1,
+        stockFactor: 12,
+        sellingPrice: 450,
+      ),
+  ],
+);
+
 void main() {
+  test('bill item: no "1 PIECE", qty x price', () {
+    final one = _soap();
+    final l = BillLine(
+      product: one,
+      variant: one.defaultVariant,
+      count: 2,
+      enteredBy: EntryMethod.tap,
+    );
+    expect(billItemName(l, BillNames.tamil), 'ஹமாம்');
+    expect(billQty(l), '2 x ₹40');
+    final two = _soap(sizes: 2);
+    final box = BillLine(
+      product: two,
+      variant: two.variants.last,
+      count: 1,
+      enteredBy: EntryMethod.tap,
+    );
+    expect(billItemName(box, BillNames.english), 'Hamam 1 BOX');
+    final pc = BillLine(
+      product: two,
+      variant: two.variants.first,
+      count: 3,
+      enteredBy: EntryMethod.tap,
+    );
+    expect(billItemName(pc, BillNames.english), 'Hamam');
+    final loose = _soap(unit: Unit.kg);
+    expect(
+      billQty(
+        BillLine(
+          product: loose,
+          variant: null,
+          count: 0.5,
+          enteredBy: EntryMethod.tap,
+        ),
+      ),
+      '0.5 KG x ₹40',
+    );
+  });
+
   test('item names: Tamil, English or both', () {
     expect(BillNames.fromCode('').pick('Groundnut', 'கடலை'), 'Groundnut கடலை');
     expect(BillNames.fromCode('ta').pick('Groundnut', 'கடலை'), 'கடலை');
