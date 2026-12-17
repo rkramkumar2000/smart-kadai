@@ -13,6 +13,7 @@ import '../billing/bill.dart';
 import '../billing/gst.dart';
 import '../core/units.dart';
 import 'bill_printer.dart';
+import 'pc_printer.dart';
 
 /// Direct printing for thermal printers (TVS, Epson, Retsol and most
 /// others) in their own ESC/POS language: no print window, the paper is
@@ -334,8 +335,23 @@ Future<List<({String name, String id})>> usbPrinters() async {
 }
 
 /// Sends [bytes] to the printer: a Windows printer name on the PC, or on
-/// a phone a USB printer ("usb:...") or a Bluetooth address.
-Future<void> sendToPrinter(String target, Uint8List bytes) async {
+/// a phone the shop PC's printer ("pc:http://..."), a USB printer
+/// ("usb:...") or a Bluetooth address. [from] and [bill] show on the PC.
+Future<void> sendToPrinter(
+  String target,
+  Uint8List bytes, {
+  String from = '',
+  String bill = '',
+}) async {
+  if (target.startsWith(pcTarget)) {
+    await sendToPc(
+      target.substring(pcTarget.length),
+      bytes,
+      from: from,
+      bill: bill,
+    );
+    return;
+  }
   if (Platform.isWindows) {
     _windowsRaw(target, bytes);
     return;
@@ -370,6 +386,7 @@ Future<void> printBillEscpos(AppState s, SavedBill b) async {
     kind: s.repo.setting('phone_printer'),
     usbId: s.repo.setting('usb_printer'),
     btAddress: s.repo.setting('bt_printer'),
+    pcUrl: s.repo.setting('pc_printer_url'),
   );
   if (target.isEmpty) {
     throw PrinterException('Choose the bill printer in Settings first.');
@@ -382,20 +399,23 @@ Future<void> printBillEscpos(AppState s, SavedBill b) async {
     paper == BillPaper.a5 ? BillPaper.roll80 : paper,
     balanceDue: cid == null ? null : s.customers.byId(cid)?.balance,
   );
-  await sendToPrinter(target, bytes);
+  await sendToPrinter(target, bytes, from: b.cashier, bill: b.label);
 }
 
 /// Where a direct-printed bill goes: the chosen Windows printer on the
-/// PC; on a phone the USB printer when "USB cable" is chosen, otherwise
-/// the paired Bluetooth printer. Empty when none is chosen.
+/// PC; on a phone the shop PC's printer when "Shop PC" is chosen, the USB
+/// printer when "USB cable" is chosen, otherwise the paired Bluetooth
+/// printer. Empty when none is chosen.
 String phonePrinterTarget({
   required bool windows,
   required String pcPrinter,
   required String kind,
   required String usbId,
   required String btAddress,
+  String pcUrl = '',
 }) {
   if (windows) return pcPrinter;
+  if (kind == 'pc') return pcUrl.isEmpty ? '' : '$pcTarget$pcUrl';
   if (kind == 'usb') return '$usbTarget$usbId';
   return btAddress;
 }

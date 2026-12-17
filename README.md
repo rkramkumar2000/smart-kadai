@@ -110,6 +110,30 @@ With direct printing off, the bill keeps to the printer's printable width (72 mm
 48 mm on a 58 mm roll) so amounts are not cut off. In this mode bills
 print in English letters only.
 
+## All phones print on the shop PC's printer
+
+For a shop with one PC and a wired printer, and several phones (owner and
+staff). The PC does not need the Smart Kadai app, only the small
+**Smart Kadai Printer** helper (`print_helper/`).
+
+1. On the PC: run `SmartKadaiPrinter-Setup.exe` (from the "Build the PC
+   printer helper" GitHub Actions run) and press Next. If Windows says
+   "Windows protected your PC", press More info > Run anyway. It installs,
+   opens the firewall for the phones, starts when Windows starts, and opens
+   its page showing the printer it uses (a TVS / thermal printer is picked
+   by itself) with a **Print a test** button.
+2. On each phone: Settings > Bill printing > turn on **Direct printing** >
+   **Shop PC printer (Wi-Fi)** > **Find PC**. The phone must be on the same
+   Wi-Fi as the PC. If it is not found, type the address shown on the PC's
+   page.
+3. Press **Print a test bill** on the phone.
+
+The phone draws the bill itself (same Tamil bill as direct printing) and
+sends it to the PC, which prints bills from all phones one by one in the
+order they arrive. If the PC cannot be reached the phone says so, and the
+bill can be printed again from past bills. The desktop icon "Smart Kadai
+Printer" shows the last bills printed and lets you change the printer.
+
 ## Voice through Chrome (free)
 
 Speech-to-text uses Google Chrome's built-in speech recognition, which is

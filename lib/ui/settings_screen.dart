@@ -6,6 +6,7 @@ import '../auth/auth.dart';
 import '../billing/bill.dart';
 import '../billing/gst.dart';
 import '../printing/bill_printer.dart';
+import '../printing/pc_printer.dart';
 import '../printing/escpos.dart';
 import 'phones_section.dart';
 import 'pin_reset.dart';
@@ -99,6 +100,115 @@ class _SettingsScreenState extends State<SettingsScreen> {
       s.repo.setSetting('bt_printer', pick.address);
       s.repo.setSetting('bt_printer_name', pick.name);
     });
+  }
+
+  bool _findingPc = false;
+
+  /// Phone: print on the shop PC's printer through the Smart Kadai
+  /// Printer helper on the PC. Finds the PC on the Wi-Fi by itself; the
+  /// address can be typed if it is not found.
+  Future<void> _pickPc() async {
+    setState(() => _findingPc = true);
+    final found = await findShopPcs();
+    if (!mounted) return;
+    setState(() => _findingPc = false);
+    ShopPc? pick;
+    if (found.length == 1) {
+      pick = found.single;
+    } else if (found.length > 1) {
+      pick = await showDialog<ShopPc>(
+        context: context,
+        builder: (context) => SimpleDialog(
+          title: const Text('Which shop PC?'),
+          children: [
+            for (final pc in found)
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(context, pc),
+                child: Text('${pc.pc} · ${pc.printer}'),
+              ),
+          ],
+        ),
+      );
+    } else {
+      pick = await _typePcAddress();
+    }
+    if (pick == null || !mounted) return;
+    final chosen = pick;
+    setState(() {
+      s.repo.setSetting('phone_printer', 'pc');
+      s.repo.setSetting('pc_printer_url', chosen.url);
+      s.repo.setSetting(
+        'pc_printer_name',
+        chosen.printer.isEmpty
+            ? chosen.pc
+            : '${chosen.printer} on ${chosen.pc}',
+      );
+    });
+    _snack(
+      chosen.printer.isEmpty
+          ? 'Connected to ${chosen.pc}, but it has no printer. Connect the printer to the PC.'
+          : 'Bills will print on ${chosen.printer} at ${chosen.pc}. Press "Print a test bill" to try it.',
+    );
+  }
+
+  /// The PC was not found by itself: the owner types the address shown on
+  /// the PC's Smart Kadai Printer page.
+  Future<ShopPc?> _typePcAddress() async {
+    final ctl = TextEditingController();
+    String? error;
+    final r = await showDialog<ShopPc>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialog) => AlertDialog(
+          title: const Text('Shop PC not found'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Check that the PC is on and this phone is on the shop Wi-Fi.\n'
+                'Or open "Smart Kadai Printer" on the PC and type the address it shows.\n'
+                'கணினி ஆன் ஆக உள்ளதா, போன் கடை Wi-Fi-ல் உள்ளதா என்று பாருங்கள்.',
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: ctl,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: InputDecoration(
+                  labelText: 'PC address, like 192.168.1.5',
+                  errorText: error,
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                final url = pcUrl(ctl.text);
+                final pc = url.isEmpty ? null : await helloPc(url);
+                if (!context.mounted) return;
+                if (pc == null) {
+                  setDialog(
+                    () => error = 'No Smart Kadai Printer at this address.',
+                  );
+                } else {
+                  Navigator.pop(context, pc);
+                }
+              },
+              child: const Text('Connect'),
+            ),
+          ],
+        ),
+      ),
+    );
+    ctl.dispose();
+    return r;
   }
 
   /// Phone: use the USB printer plugged in with an OTG cable.
@@ -602,6 +712,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   if (direct && isPhone) ...[
                     ListTile(
                       contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.computer),
+                      title: Text(
+                        s.repo.setting('phone_printer') == 'pc'
+                            ? '${s.repo.setting('pc_printer_name')} (shop PC) ✓'
+                            : 'Shop PC printer (Wi-Fi)',
+                      ),
+                      subtitle: const Text(
+                        'All phones print on the printer connected to the shop '
+                        'PC. Install "Smart Kadai Printer" on the PC first.',
+                      ),
+                      trailing: _findingPc
+                          ? const SizedBox(
+                              width: 24,
+                              height: 24,
+                              child: CircularProgressIndicator(strokeWidth: 3),
+                            )
+                          : OutlinedButton(
+                              onPressed: _pickPc,
+                              child: const Text('Find PC'),
+                            ),
+                    ),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
                       leading: const Icon(Icons.usb),
                       title: Text(
                         s.repo.setting('phone_printer') == 'usb'
@@ -622,6 +755,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       leading: const Icon(Icons.bluetooth),
                       title: Text(
                         s.repo.setting('phone_printer') == 'usb' ||
+                                s.repo.setting('phone_printer') == 'pc' ||
                                 s.repo.setting('bt_printer_name').isEmpty
                             ? 'Bluetooth printer'
                             : '${s.repo.setting('bt_printer_name')} (Bluetooth) ✓',
