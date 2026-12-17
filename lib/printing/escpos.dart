@@ -342,6 +342,7 @@ Future<void> sendToPrinter(
   Uint8List bytes, {
   String from = '',
   String bill = '',
+  bool? windows,
 }) async {
   if (target.startsWith(pcTarget)) {
     await sendToPc(
@@ -352,7 +353,7 @@ Future<void> sendToPrinter(
     );
     return;
   }
-  if (Platform.isWindows) {
+  if (windows ?? Platform.isWindows) {
     _windowsRaw(target, bytes);
     return;
   }
@@ -420,6 +421,7 @@ Future<void> printBillEscpos(
     from: b.cashier,
     bill: b.label,
     notice: notice,
+    windows: onPc,
   );
 }
 
@@ -433,10 +435,12 @@ Future<void> printWithFallback(
   String bill = '',
   void Function(String)? notice,
   Future<void> Function(String target, Uint8List bytes)? send,
+  bool? windows,
 }) async {
   final go =
       send ??
-      (String t, Uint8List b) => sendToPrinter(t, b, from: from, bill: bill);
+      (String t, Uint8List b) =>
+          sendToPrinter(t, b, from: from, bill: bill, windows: windows);
   try {
     await go(target, bytes);
   } on PrinterException catch (e) {
