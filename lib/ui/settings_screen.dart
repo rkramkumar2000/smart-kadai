@@ -135,7 +135,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (pick == null || !mounted) return;
     final chosen = pick;
     setState(() {
-      s.repo.setSetting('phone_printer', 'pc');
+      s.repo.setSetting('pc_printer_on', '1');
       s.repo.setSetting('pc_printer_url', chosen.url);
       s.repo.setSetting(
         'pc_printer_name',
@@ -436,6 +436,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final paper = BillPaper.fromCode(s.repo.setting('bill_paper', '80mm'));
     final autoPrint = s.repo.setting('auto_print') == '1';
     final direct = s.repo.setting('print_direct') == '1';
+    final pcOn = s.repo.setting('pc_printer_on') == '1';
     final users = s.auth.users();
     return SingleChildScrollView(
       padding: const EdgeInsets.all(20),
@@ -714,19 +715,31 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       contentPadding: EdgeInsets.zero,
                       leading: const Icon(Icons.computer),
                       title: Text(
-                        s.repo.setting('phone_printer') == 'pc'
+                        pcOn
                             ? '${s.repo.setting('pc_printer_name')} (shop PC) ✓'
                             : 'Shop PC printer (Wi-Fi)',
                       ),
-                      subtitle: const Text(
-                        'All phones print on the printer connected to the shop '
-                        'PC. Install "Smart Kadai Printer" on the PC first.',
+                      subtitle: Text(
+                        pcOn
+                            ? 'Bills print on the shop PC. If the PC cannot be '
+                                  'reached, they print on this phone\'s USB or '
+                                  'Bluetooth printer below, if one is set.'
+                            : 'All phones print on the printer connected to the '
+                                  'shop PC. Install "Smart Kadai Printer" on the '
+                                  'PC first.',
                       ),
                       trailing: _findingPc
                           ? const SizedBox(
                               width: 24,
                               height: 24,
                               child: CircularProgressIndicator(strokeWidth: 3),
+                            )
+                          : pcOn
+                          ? TextButton(
+                              onPressed: () => setState(
+                                () => s.repo.setSetting('pc_printer_on', '0'),
+                              ),
+                              child: const Text('Stop'),
                             )
                           : OutlinedButton(
                               onPressed: _pickPc,
@@ -755,7 +768,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       leading: const Icon(Icons.bluetooth),
                       title: Text(
                         s.repo.setting('phone_printer') == 'usb' ||
-                                s.repo.setting('phone_printer') == 'pc' ||
                                 s.repo.setting('bt_printer_name').isEmpty
                             ? 'Bluetooth printer'
                             : '${s.repo.setting('bt_printer_name')} (Bluetooth) ✓',

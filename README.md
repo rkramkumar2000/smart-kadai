@@ -134,6 +134,22 @@ order they arrive. If the PC cannot be reached the phone says so, and the
 bill can be printed again from past bills. The desktop icon "Smart Kadai
 Printer" shows the last bills printed and lets you change the printer.
 
+**If the PC cannot be reached** (switched off, Wi-Fi down), a phone that
+also has its own USB or Bluetooth printer set up under Direct printing
+prints the bill there instead and says so. Without one, the phone shows
+the problem and the bill can be printed again from past bills.
+
+**No Wi-Fi router?** The phones and the PC only need to be on the same
+network; no internet is needed. A desktop PC usually has no Wi-Fi, so pick
+one:
+- A basic Wi-Fi router, with the PC plugged into it by a network cable
+  (most reliable; nothing to switch on each day).
+- A USB Wi-Fi adapter in the PC, then either the PC's own Mobile hotspot
+  (Windows Settings > Network & internet > Mobile hotspot) or one phone's
+  hotspot that the PC and the other phones join.
+"Find PC" looks on whichever of these the phone is on, including the PC's
+own hotspot (192.168.137.1).
+
 ## Voice through Chrome (free)
 
 Speech-to-text uses Google Chrome's built-in speech recognition, which is

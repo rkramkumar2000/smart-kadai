@@ -397,9 +397,13 @@ Future<Uint8List> buildBillPicturePdf(
 /// Prints the bill. When a bill printer is chosen in Settings it prints
 /// straight away with no window; otherwise the Windows print dialog opens
 /// (pick the thermal printer, or "Microsoft Print to PDF" to save it).
-Future<bool> printBill(AppState s, SavedBill b) async {
+Future<bool> printBill(
+  AppState s,
+  SavedBill b, {
+  void Function(String)? notice,
+}) async {
   if (s.repo.setting('print_direct') == '1') {
-    await printBillEscpos(s, b);
+    await printBillEscpos(s, b, notice: notice);
     return true;
   }
   final name = s.repo.setting('bill_printer');
@@ -555,7 +559,16 @@ Future<void> printBillShowingErrors(
   SavedBill b,
 ) async {
   try {
-    await printBill(s, b);
+    await printBill(
+      s,
+      b,
+      notice: (m) => messenger.showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 8),
+          content: Text(m, style: const TextStyle(fontSize: 15)),
+        ),
+      ),
+    );
   } on Object catch (e) {
     messenger.showSnackBar(
       SnackBar(

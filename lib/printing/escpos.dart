@@ -379,15 +379,29 @@ Future<void> sendToPrinter(
 }
 
 /// Prints a saved bill in ESC/POS on the printer chosen in Settings.
-Future<void> printBillEscpos(AppState s, SavedBill b) async {
-  final target = phonePrinterTarget(
-    windows: Platform.isWindows,
+///
+/// A phone set to the shop PC prints there. If the PC cannot print it
+/// (switched off, off the Wi-Fi, printer problem) the bill prints on the
+/// phone's own USB or Bluetooth printer instead, when one is set up, and
+/// [notice] says so.
+Future<void> printBillEscpos(
+  AppState s,
+  SavedBill b, {
+  void Function(String)? notice,
+  bool? windows,
+}) async {
+  final onPc = windows ?? Platform.isWindows;
+  final own = phonePrinterTarget(
+    windows: onPc,
     pcPrinter: s.repo.setting('bill_printer'),
     kind: s.repo.setting('phone_printer'),
     usbId: s.repo.setting('usb_printer'),
     btAddress: s.repo.setting('bt_printer'),
-    pcUrl: s.repo.setting('pc_printer_url'),
   );
+  final shopPc = !onPc && s.repo.setting('pc_printer_on') == '1'
+      ? s.repo.setting('pc_printer_url')
+      : '';
+  final target = shopPc.isEmpty ? own : '$pcTarget$shopPc';
   if (target.isEmpty) {
     throw PrinterException('Choose the bill printer in Settings first.');
   }
@@ -399,24 +413,61 @@ Future<void> printBillEscpos(AppState s, SavedBill b) async {
     paper == BillPaper.a5 ? BillPaper.roll80 : paper,
     balanceDue: cid == null ? null : s.customers.byId(cid)?.balance,
   );
-  await sendToPrinter(target, bytes, from: b.cashier, bill: b.label);
+  await printWithFallback(
+    target,
+    shopPc.isEmpty ? '' : own,
+    bytes,
+    from: b.cashier,
+    bill: b.label,
+    notice: notice,
+  );
 }
 
-/// Where a direct-printed bill goes: the chosen Windows printer on the
-/// PC; on a phone the shop PC's printer when "Shop PC" is chosen, the USB
-/// printer when "USB cable" is chosen, otherwise the paired Bluetooth
-/// printer. Empty when none is chosen.
+/// Sends [bytes] to [target]; if that fails and there is a [fallback]
+/// printer (the phone's own, when the shop PC cannot print), prints there.
+Future<void> printWithFallback(
+  String target,
+  String fallback,
+  Uint8List bytes, {
+  String from = '',
+  String bill = '',
+  void Function(String)? notice,
+  Future<void> Function(String target, Uint8List bytes)? send,
+}) async {
+  final go =
+      send ??
+      (String t, Uint8List b) => sendToPrinter(t, b, from: from, bill: bill);
+  try {
+    await go(target, bytes);
+  } on PrinterException catch (e) {
+    if (fallback.isEmpty) rethrow;
+    try {
+      await go(fallback, bytes);
+    } on PrinterException catch (e2) {
+      throw PrinterException(
+        '${e.message}\nThis phone\'s printer: ${e2.message}',
+      );
+    }
+    notice?.call(
+      'Shop PC printer not reached, so the bill printed on this phone\'s printer. '
+      'கடை கணினி கிடைக்கவில்லை, இந்த போனின் அச்சுப்பொறியில் அச்சானது.',
+    );
+  }
+}
+
+/// Where a direct-printed bill goes on its own (not the shop PC): the
+/// chosen Windows printer on the PC; on a phone the USB printer when
+/// "USB cable" is chosen, otherwise the paired Bluetooth printer. Empty
+/// when none is chosen.
 String phonePrinterTarget({
   required bool windows,
   required String pcPrinter,
   required String kind,
   required String usbId,
   required String btAddress,
-  String pcUrl = '',
 }) {
   if (windows) return pcPrinter;
-  if (kind == 'pc') return pcUrl.isEmpty ? '' : '$pcTarget$pcUrl';
-  if (kind == 'usb') return '$usbTarget$usbId';
+  if (kind == 'usb') return usbId.isEmpty ? '' : '$usbTarget$usbId';
   return btAddress;
 }
 

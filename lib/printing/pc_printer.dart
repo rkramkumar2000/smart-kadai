@@ -89,7 +89,12 @@ Future<List<ShopPc>> findShopPcs() async {
   } on Object {
     return const [];
   }
-  final hosts = {for (final ip in mine) ...neighbours(ip)}.toList();
+  // 192.168.137.1 is the PC itself when the phones join the PC's own
+  // Windows Mobile Hotspot (no Wi-Fi router); look there first.
+  final hosts = {
+    '192.168.137.1',
+    for (final ip in mine) ...neighbours(ip),
+  }.where((h) => !mine.contains(h)).toList();
   final found = <ShopPc>[];
   // Knock on every address quickly, 64 at a time.
   for (var i = 0; i < hosts.length; i += 64) {

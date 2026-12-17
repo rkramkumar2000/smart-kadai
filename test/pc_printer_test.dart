@@ -57,26 +57,14 @@ void main() {
   });
   tearDown(() => pc.http.close(force: true));
 
-  test('phone set to the shop PC prints there', () {
+  test('USB printer not set up yet: nothing to print on', () {
     expect(
       phonePrinterTarget(
         windows: false,
         pcPrinter: '',
-        kind: 'pc',
-        usbId: '1:2',
-        btAddress: 'AA:BB',
-        pcUrl: 'http://192.168.1.5:8687',
-      ),
-      'pc:http://192.168.1.5:8687',
-    );
-    // Not set up yet: ask to choose the printer.
-    expect(
-      phonePrinterTarget(
-        windows: false,
-        pcPrinter: '',
-        kind: 'pc',
+        kind: 'usb',
         usbId: '',
-        btAddress: 'AA:BB',
+        btAddress: '',
       ),
       '',
     );
@@ -104,7 +92,7 @@ void main() {
       final s = AppState(repo);
       repo
         ..setSetting('print_direct', '1')
-        ..setSetting('phone_printer', 'pc')
+        ..setSetting('pc_printer_on', '1')
         ..setSetting('pc_printer_url', pc.url);
       final p = s.activeProducts.first;
       final bill = Bill()
@@ -123,7 +111,7 @@ void main() {
         at: DateTime(2026, 12, 17, 10, 30),
         cashier: 'Staff 1',
       );
-      await printBill(s, saved);
+      await printBillEscpos(s, saved, windows: false);
       final (query, bytes) = pc.received.single;
       expect(query['from'], 'Staff 1');
       expect(query['bill'], '42');
@@ -147,6 +135,53 @@ void main() {
         ),
       ),
     );
+  });
+
+  group('PC not reached: the phone prints on its own printer', () {
+    final sent = <String>[];
+    Future<void> send(String t, Uint8List b) async {
+      sent.add(t);
+      if (t.startsWith(pcTarget)) {
+        throw PrinterException('Could not reach the shop PC');
+      }
+    }
+
+    setUp(sent.clear);
+
+    test('prints on the phone and says so', () async {
+      String? note;
+      await printWithFallback(
+        'pc:http://192.168.1.5:8687',
+        'usb:1155:22339',
+        Uint8List.fromList([1]),
+        send: send,
+        notice: (m) => note = m,
+      );
+      expect(sent, ['pc:http://192.168.1.5:8687', 'usb:1155:22339']);
+      expect(note, contains("this phone's printer"));
+    });
+
+    test('PC answers: the phone printer is not used', () async {
+      await printWithFallback(
+        'pc:ok',
+        'usb:1',
+        Uint8List.fromList([1]),
+        send: (t, b) async => sent.add(t),
+      );
+      expect(sent, ['pc:ok']);
+    });
+
+    test('no phone printer set up: the PC problem is shown', () async {
+      await expectLater(
+        printWithFallback(
+          'pc:http://192.168.1.5:8687',
+          '',
+          Uint8List.fromList([1]),
+          send: send,
+        ),
+        throwsA(isA<PrinterException>()),
+      );
+    });
   });
 
   test('PC switched off: a clear message', () async {
