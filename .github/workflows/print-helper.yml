@@ -1,0 +1,49 @@
+name: Build the PC printer helper
+
+on:
+  push:
+    branches: [main]
+    paths: ['print_helper/**', '.github/workflows/print-helper.yml']
+  pull_request:
+    paths: ['print_helper/**', '.github/workflows/print-helper.yml']
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: print_helper
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+      - run: dart pub get
+      - run: dart analyze
+      - run: dart test
+      - name: Build SmartKadaiPrinter.exe
+        run: |
+          mkdir build
+          dart compile exe bin/smart_kadai_printer.dart -o build/SmartKadaiPrinter.exe
+          dart run tool/gui_subsystem.dart build/SmartKadaiPrinter.exe
+      - name: Check it starts and answers
+        shell: pwsh
+        run: |
+          $p = Start-Process build\SmartKadaiPrinter.exe -ArgumentList '--background' -PassThru
+          Start-Sleep -Seconds 3
+          $r = Invoke-RestMethod http://127.0.0.1:8687/hello
+          if ($r.app -ne 'smart-kadai-printer') { throw "Unexpected answer: $r" }
+          $page = Invoke-WebRequest http://127.0.0.1:8687/ -UseBasicParsing
+          if ($page.Content -notmatch 'Smart Kadai Printer') { throw 'No status page' }
+          Stop-Process -Id $p.Id -Force
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) {
+            choco install innosetup -y --no-progress
+            $env:Path += ';C:\Program Files (x86)\Inno Setup 6'
+          }
+          iscc installer\smart-kadai-printer.iss
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SmartKadaiPrinter-Setup
+          path: print_helper/build/SmartKadaiPrinter-Setup.exe
